@@ -3,12 +3,13 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from './App.jsx';
 // The lab API is mocked at the boundary: these tests pin the UI's contract, not the server's.
-function mockFetch() {
+const MOCK_INFO = { app: 'verify-transactions-lab', source: 'mock', realAvailable: false, realMissing: ['VTL_REAL_REGION'], hosted: false };
+function mockFetch(info = MOCK_INFO) {
   const calls = [];
   const json = (body, status = 200) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) });
   globalThis.fetch = async (url, init = {}) => {
     calls.push({ url: String(url), init });
-    if (url.includes('/api/info')) return json({ app: 'verify-transactions-lab', source: 'mock', realAvailable: false, realMissing: ['VTL_REAL_REGION'], hosted: false });
+    if (url.includes('/api/info')) return info === 'pending' ? new Promise(() => {}) : json(info);
     if (url.includes('/api/verticals')) return json({ verticals: ['airlines', 'retail', 'health', 'finance'], default: 'airlines' });
     if (url.includes('/api/talk-track')) return json({ vertical: 'airlines', steps: [{ id: 't1', title: 'Beat one', say: 'Say one' }] });
     if (url.includes('/api/shelf')) return json({ shelfUrl: 'https://shelf.example.invalid' });
@@ -47,6 +48,31 @@ describe('the shell', () => {
     const modalText = document.querySelector('[data-testid="mode-modal"], .mode-modal')?.textContent || '';
     expect(modalText.toLowerCase()).toContain('mock');
     expect(modalText.toLowerCase()).toContain('simulated');
+  });
+
+  it('the modal names the mode the lab runs: REAL with the Real line when /api/info says real', async () => {
+    mockFetch({ ...MOCK_INFO, source: 'real', realAvailable: true, realMissing: [] });
+    render(<App />);
+    const modal = await screen.findByTestId('mode-modal');
+    expect(modal.getAttribute('data-mode')).toBe('real');
+    expect(modal.textContent).toContain('REAL');
+    expect(modal.textContent).toContain('calls your own PingOne environment');
+    expect(modal.textContent.toLowerCase()).not.toContain('simulated');
+  });
+
+  it('the mock modal carries the lab\'s own line, not the generic one', async () => {
+    render(<App />);
+    const modal = await screen.findByTestId('mode-modal');
+    expect(modal.getAttribute('data-mode')).toBe('mock');
+    expect(modal.textContent).toContain('in-process mocks');
+  });
+
+  it('shows no modal until /api/info answers, so a Real lab never opens on MOCK', async () => {
+    mockFetch('pending');
+    render(<App />);
+    await screen.findByTestId('shell-bar');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByTestId('mode-modal')).toBeNull();
   });
 
   it('Real is disabled with a hint while realAvailable is false', async () => {

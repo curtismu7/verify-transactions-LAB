@@ -154,13 +154,15 @@ export default function App() {
         </TopMenu>
       </header>
 
+      {/* The shared modal reads `mode` and `lines` (mode-modal/README.md). null while /api/info is in flight,
+          so a lab started in Real never opens on MOCK. Own storageKey: every lab behind the proxy shares one origin. */}
       <ModeModal
-        source={mode}
-        realAvailable={realAvailable}
-        hosted={Boolean(info?.hosted)}
-        simulatedLine={mode === 'mock'
-          ? 'Everything here is simulated in this lab: the PingOne Verify service, the transaction states and Web Verify are in-process mocks. No outbound call leaves this machine.'
-          : 'Real mode calls your own PingOne environment with the two Verify operations. The person completes Web Verify in their own browser.'}
+        mode={info ? mode : null}
+        storageKey="vtl-mode"
+        lines={{
+          mock: 'Everything here is simulated in this lab: the PingOne Verify service, the transaction states and Web Verify are in-process mocks. No outbound call leaves this machine.',
+          real: 'Real mode calls your own PingOne environment with the two Verify operations. The person completes Web Verify in their own browser.',
+        }}
       />
 
       <main className="page" id="tabpanel">
