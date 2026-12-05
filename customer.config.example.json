@@ -1,0 +1,9 @@
+{
+  "_readme": "Copy to customer.config.json (git-ignored) to brand the lab. Only these four cast values are read; everything else is ignored. brand, person and highValue are display strings; userId must look like a PingOne user id (letters, digits, dots, dashes). Overrides the chosen vertical's values. The default vertical is airlines (AirGuard Airlines); retail, health and finance stay selectable in the header.",
+  "cast": {
+    "brand": "AirGuard Airlines",
+    "person": "Jordan Avery",
+    "userId": "user-jordan-avery",
+    "highValue": "a name change with a 62,000-mile travel-credit transfer"
+  }
+}

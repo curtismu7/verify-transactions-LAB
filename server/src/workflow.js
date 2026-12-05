@@ -1,0 +1,151 @@
+// The calling application's workflow engine (the "no integration tax" side of the article).
+// Pure module: no HTTP, no sockets. It owns a business process ("high-value account change needs
+// identity verification first"), calls the two Verify operations through an injected Verify
+// client, and resolves the outcome ONLY from the transaction GET — never from the callback,
+// which is a completion signal it must correlate through its own reference.
+import crypto from 'node:crypto';
+
+export const RUN_STATES = ['AWAITING_VERIFICATION', 'APPROVED', 'REJECTED', 'EXPIRED', 'ERROR'];
+
+function newId(prefix) { return `${prefix}_${crypto.randomBytes(8).toString('hex')}`; }
+
+function hash(s) {
+  let h = 0;
+  for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) | 0;
+  return h;
+}
+
+export function createWorkflowEngine({ verifyClient, clock, onEvent = () => {}, envId = 'env-lab', callbackUrl }) {
+  const runs = new Map(); // runId -> run
+  const refIndex = new Map(); // verificationRef -> runId (one active run per ref)
+
+  function logEvent(kind, data) { onEvent({ at: new Date(clock.now()).toISOString(), kind, ...data }); }
+
+  return {
+    /** Start a workflow run: the business request that needs verification. */
+    startRun({ userId, displayName, policyId, notify, pollMode }) {
+      const ref = `ref_${crypto.randomBytes(12).toString('hex')}`;
+      const run = {
+        id: newId('run'),
+        userId: String(userId || '').slice(0, 128),
+        displayName: String(displayName || '').slice(0, 200),
+        policyId: policyId || null,
+        notify: notify === false ? false : true,
+        pollMode: pollMode === 'callback' ? 'callback' : 'poll',
+        verificationRef: ref,
+        state: 'AWAITING_VERIFICATION',
+        transactionId: null,
+        outcome: null,
+        callbackReceived: false,
+        callbackDeliveries: 0,
+        pollCount: 0,
+        createdAt: new Date(clock.now()).toISOString(),
+        updatedAt: new Date(clock.now()).toISOString(),
+        lastStatus: null,
+        result: null,
+      };
+      runs.set(run.id, run);
+      refIndex.set(ref, run.id);
+      logEvent('run-started', { runId: run.id, userId: run.userId, pollMode: run.pollMode, verificationRef: ref });
+      return run;
+    },
+
+    /**
+     * The first of the two operations: create the Verify transaction (article Step 1).
+     * Sends verifyPolicy + sendNotification, and — callback mode only — the callback object
+     * carrying the app's correlation reference in its headers.
+     */
+    async createVerification(runId) {
+      const run = runs.get(runId);
+      if (!run) return { status: 404, body: { error: 'not_found', message: 'No such workflow run.' } };
+      if (run.transactionId) return { status: 409, body: { error: 'already_created', message: 'This run already created a Verify transaction.' } };
+      const body = {
+        verifyPolicy: run.policyId ? { id: run.policyId } : undefined,
+        sendNotification: run.notify
+          ? { phone: `+1-555-01${String(Math.abs(hash(run.userId)) % 90 + 10)}`, email: `${run.userId}@example.invalid` }
+          : undefined,
+      };
+      if (run.pollMode === 'callback') {
+        // Article Step 2, Option 2: the app's reference travels in callback.headers.
+        body.callback = { url: callbackUrl, headers: { 'x-verification-ref': run.verificationRef } };
+      }
+      const res = await verifyClient.createTransaction({ envId, userId: run.userId, body });
+      if (res.status !== 201) {
+        logEvent('create-verification-failed', { runId: run.id, status: res.status });
+        return res;
+      }
+      run.transactionId = res.body.id;
+      run.updatedAt = new Date(clock.now()).toISOString();
+      run.result = {
+        at: new Date(clock.now()).toISOString(),
+        traceparent: res.traceparent || null,
+        label: 'Verify transaction created',
+        request: { method: 'POST', url: `/v1/environments/${envId}/users/${run.userId}/verifyTransactions`, body },
+        response: res.body,
+      };
+      logEvent('transaction-created', { runId: run.id, transactionId: run.transactionId });
+      return res;
+    },
+
+    /**
+     * The second of the two operations: GET the transaction (article Step 2). This is the ONLY
+     * place an outcome comes from. Poll mode calls it on the tick; callback mode calls it after
+     * resolving the reference.
+     */
+    async retrieveTransaction(runId, { via = 'poll' } = {}) {
+      const run = runs.get(runId);
+      if (!run) return { status: 404, body: { error: 'not_found', message: 'No such workflow run.' } };
+      if (!run.transactionId) return { status: 409, body: { error: 'no_transaction', message: 'Create the Verify transaction first.' } };
+      const res = await verifyClient.getTransaction({ envId, userId: run.userId, transactionId: run.transactionId });
+      if (via === 'poll') run.pollCount += 1;
+      run.updatedAt = new Date(clock.now()).toISOString();
+      if (res.status === 200) {
+        const status = res.body?.transactionStatus?.status;
+        run.lastStatus = status;
+        if (status === 'SUCCESS') {
+          run.state = 'APPROVED'; run.outcome = 'verification-succeeded';
+          logEvent('verification-succeeded', { runId: run.id, transactionId: run.transactionId, via });
+        } else if (status === 'FAIL') {
+          run.state = 'REJECTED'; run.outcome = 'verification-failed';
+          logEvent('verification-failed', { runId: run.id, transactionId: run.transactionId, via });
+        } else if (status === 'EXPIRED') {
+          run.state = 'EXPIRED'; run.outcome = 'verification-expired';
+          logEvent('verification-expired', { runId: run.id, transactionId: run.transactionId, via });
+        }
+        run.result = {
+          at: new Date(clock.now()).toISOString(),
+          traceparent: res.traceparent || null,
+          label: `Verify transaction ${via === 'poll' ? 'polled' : 'retrieved after callback'}`,
+          request: { method: 'GET', url: `/v1/environments/${envId}/users/${run.userId}/verifyTransactions/${run.transactionId}` },
+          response: res.body,
+        };
+        logEvent('transaction-retrieved', { runId: run.id, transactionId: run.transactionId, status, via, traceparent: res.traceparent || null });
+      }
+      return res;
+    },
+
+    /**
+     * The completion callback receiver (article Step 2, Option 2). PingOne's callback is a
+     * signal, not a result: no transaction id, no status — only the reference we sent.
+     * Returns what the engine did, for the UI and tests.
+     */
+    async handleCallback({ headers }) {
+      const ref = String(headers?.['x-verification-ref'] || '');
+      const runId = ref ? refIndex.get(ref) : null;
+      if (!runId) {
+        logEvent('callback-uncorrelated', { refGiven: ref ? `${ref.slice(0, 8)}…` : '(none)' });
+        return { status: 404, body: { error: 'uncorrelated_callback', message: 'No workflow run matches this verification reference.' } };
+      }
+      const run = runs.get(runId);
+      run.callbackReceived = true;
+      run.callbackDeliveries += 1; // duplicates stay idempotent: the GET below is the same call
+      logEvent('callback-received', { runId: run.id, ref: `${ref.slice(0, 8)}…`, delivery: run.callbackDeliveries });
+      // The contract: correlate, then GET. Never treat the callback itself as the outcome.
+      return this.retrieveTransaction(run.id, { via: 'callback' });
+    },
+
+    getRun(runId) { return runs.get(runId) || null; },
+    listRuns() { return [...runs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)); },
+    reset() { runs.clear(); refIndex.clear(); },
+  };
+}

@@ -1,0 +1,26 @@
+/* Diagram canvas on the shared --th-* tokens (th-bridge.css vendored) and the shared radii
+   (tokens.css aliases --r-*). Same shape as hitl-mfa's PatternDiagram.css. */
+.pat-canvas { height: 600px; border: 1px solid var(--th-border); border-radius: var(--r-lg); background: var(--th-bg-card); }
+.pat-node { padding: 14px 16px; min-width: 110px; max-width: 210px; text-align: center; font-size: var(--fs-sm); font-weight: 600; color: var(--th-text); background: var(--th-status-info-bg); border: 2px solid var(--th-status-info); border-radius: var(--r-md); }
+.pat-node--app { border-width: 3px; border-color: var(--th-accent); }
+.pat-node--verify { border-color: var(--th-status-info); background: var(--th-bg-inset); }
+.pat-node--person { border-color: var(--th-border-strong); background: var(--th-bg-inset); }
+.pat-node--on { box-shadow: 0 0 0 3px var(--th-accent); }
+.pat-handle { opacity: 0; pointer-events: none; }
+.pat-edge path { stroke: var(--th-text-muted); stroke-width: 1.6; }
+.pat-edge--now path { stroke-width: 3.2; }
+.pat-edge--dim { opacity: 0.3; }
+.pat__title { margin: 4px 0 2px; }
+.pat .intro { color: var(--muted); margin: 0 0 10px; max-width: 80ch; }
+.pat .keys { color: var(--muted); font-size: var(--fs-sm); }
+.pat .link { background: none; border: none; color: var(--accent); cursor: pointer; padding: 0; font: inherit; text-decoration: underline; }
+.track__now { border: 1px solid var(--border); border-radius: var(--r-md); padding: 10px 14px; margin: 10px 0; }
+.track__now h3 { margin: 0 0 4px; font-size: var(--fs-md); }
+.track__now p { margin: 0; color: var(--muted); }
+@media (max-width: 480px) { .pat-canvas { height: 540px; } }
+.pat-canvas .react-flow__controls { box-shadow: none; border: 1px solid var(--th-border-strong); border-radius: var(--r-md); overflow: hidden; }
+.pat-canvas .react-flow__controls-button { background: var(--th-bg-card); color: var(--th-text); border-bottom: 1px solid var(--th-border); }
+.pat-canvas .react-flow__controls-button:hover { background: var(--th-bg-hover); }
+.pat-canvas .react-flow__controls-button svg { fill: currentColor; }
+.pat-canvas .react-flow__background { background: var(--th-bg-card); }
+.pat-canvas { --dk-active: var(--th-status-info); --dk-active-text: var(--th-status-info); }

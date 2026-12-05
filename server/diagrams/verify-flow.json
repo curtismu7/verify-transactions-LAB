@@ -1,0 +1,45 @@
+{
+  "schema": "diagram-studio/1",
+  "id": "verify-flow",
+  "title": "The two-call Verify Transactions pattern",
+  "lede": "A workflow that already owns its process adds identity verification with two API calls: create the transaction, retrieve it until it is done. The completion callback (optional) is only a knock on the door — the GET is always the source of the result. Mock only.",
+  "groups": {
+    "app": { "label": "The calling application", "color": "dark" },
+    "verify": { "label": "PingOne Verify (mock)", "color": "blue" },
+    "person": { "label": "The person", "color": "grey" }
+  },
+  "nodes": [
+    { "id": "wf", "label": "Workflow: high-value change", "sub": ["awaits verification"], "group": "app", "x": 0, "y": 40 },
+    { "id": "create", "label": "POST verifyTransactions", "sub": ["op 1 of 2"], "group": "app", "x": 340, "y": 40 },
+    { "id": "tx", "label": "Verify transaction", "sub": ["REQUESTED"], "group": "verify", "x": 680, "y": 40 },
+    { "id": "notify", "label": "Web Verify link", "sub": ["SMS / email / QR"], "group": "verify", "x": 680, "y": 200 },
+    { "id": "person", "label": "Person completes Web Verify", "sub": ["document + selfie"], "group": "person", "x": 340, "y": 200 },
+    { "id": "poll", "label": "Option A: poll the GET", "sub": ["op 2 of 2, on a timer"], "group": "app", "x": 0, "y": 200 },
+    { "id": "callback", "label": "Option B: completion callback", "sub": ["a knock, not a result"], "group": "verify", "x": 680, "y": 360 },
+    { "id": "ref", "label": "Correlate x-verification-ref", "sub": ["then do the GET"], "group": "app", "x": 340, "y": 360 },
+    { "id": "get", "label": "GET verifyTransactions/{id}", "sub": ["the source of the result"], "group": "app", "x": 0, "y": 360 },
+    { "id": "done", "label": "Workflow resumes", "sub": ["SUCCESS | FAIL | EXPIRED"], "group": "app", "x": 0, "y": 520 }
+  ],
+  "edges": [
+    { "source": "wf", "target": "create" },
+    { "source": "create", "target": "tx" },
+    { "source": "tx", "target": "notify" },
+    { "source": "notify", "target": "person" },
+    { "source": "person", "target": "poll", "label": "state moves: REQUESTED to IN_PROGRESS" },
+    { "source": "tx", "target": "callback", "label": "on SUCCESS or FAIL only" },
+    { "source": "callback", "target": "ref", "label": "carries the reference header, no id, no status" },
+    { "source": "ref", "target": "get" },
+    { "source": "poll", "target": "get", "label": "every tick" },
+    { "source": "get", "target": "done", "label": "terminal status read here" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "The workflow needs verification", "what": "A high-value change pauses until the person's identity is verified. The workflow stays in control the whole time.", "edges": [0] },
+    { "id": "s2", "title": "Create the transaction (op 1)", "what": "POST the transaction with the policy id and how to reach the person. The response carries the webVerificationUrl and an expiry.", "edges": [1] },
+    { "id": "s3", "title": "The person is invited", "what": "The create response's link (or a notification PingOne sends) takes the person to Web Verify — the hosted capture experience the calling app never has to build.", "edges": [2, 3] },
+    { "id": "s4", "title": "The person verifies", "what": "Document and selfie per the policy. The transaction walks REQUESTED, INITIATED, IN_PROGRESS.", "edges": [4] },
+    { "id": "s5", "title": "Option A: poll", "what": "No inbound endpoint needed: the workflow retrieves the transaction on a timer until a terminal status. This is the whole integration.", "edges": [8] },
+    { "id": "s6", "title": "Option B: the callback knocks", "what": "On first SUCCESS or FAIL (never on expiry) Verify GETs the app's callback URL. It carries no transaction id and no status — only the reference header the app put there.", "edges": [5, 6] },
+    { "id": "s7", "title": "Correlate, then GET anyway", "what": "The app resolves the reference to the run it stored at create time and performs the same GET as the poller. The callback tells the app THAT verification finished; the transaction tells it WHAT happened.", "edges": [7] },
+    { "id": "s8", "title": "The GET is the source of the result", "what": "Both options read the same terminal status from the same GET, and the workflow resumes on SUCCESS, FAIL or EXPIRED.", "edges": [9] }
+  ]
+}

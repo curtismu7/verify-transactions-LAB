@@ -1,0 +1,33 @@
+name: verify-transactions-lab
+
+services:
+  verify-transactions-lab:
+    restart: unless-stopped
+    build: .
+    ports:
+      - "127.0.0.1:${HOST_PORT:-7849}:7849"
+    environment:
+      PORT: "7849"
+      # The container must listen on all interfaces; the publish above is loopback only.
+      VTL_BIND: 0.0.0.0
+      SHELF_URL: ${SHELF_URL:-https://local.ping-devops.com:8443/demo-shelf}
+      VTL_ALLOWED_HOSTS: ${VTL_ALLOWED_HOSTS:-verify-transactions-lab.local.ping-devops.com}
+      # Launch mode. Mock is the default. Real follows the VTL_REAL_* settings (env_file below);
+      # they are owner-set and never committed.
+      MODE: ${VTL_MODE:-}
+    # Real mode needs the owner-set PingOne worker settings. The lab's own .env beside this compose
+    # file is the canonical place for them (rulebook: settings per app); .env.example lists the names.
+    # The worker client secret is write-only: never returned by any API, never logged.
+    env_file:
+      - path: .env
+        required: false
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7849/api/health').then(r=>r.json()).then(j=>process.exit(j.schema==='demo-health/1'&&j.state==='ready'?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      start_period: 5s
+      start_interval: 2s
+      timeout: 5s
+      retries: 3

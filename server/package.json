@@ -1,0 +1,13 @@
+{
+  "name": "@verify-transactions-lab/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": { "express": "^4.22.2" },
+  "devDependencies": { "supertest": "^7.1.4" }
+}

@@ -1,0 +1,22 @@
+# Environment / secrets — never commit (rulebook: settings per app, .env beside compose)
+.env
+.env.*
+!.env.example
+
+# Dependencies and builds
+node_modules/
+dist/
+build/
+
+# Test and tooling artifacts
+coverage/
+*.log
+.npm/
+
+# OS noise
+.DS_Store
+
+customer.config.json
+
+# Session scratch — never in the repo
+scratch/

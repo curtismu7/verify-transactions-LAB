@@ -1,0 +1,26 @@
+{
+  "demos": [
+    {
+      "id": "verify-transactions-lab",
+      "name": "Verify Transactions Lab",
+      "kind": "Demo",
+      "description": "The PingOne Verify Transactions API pattern: a workflow that already owns its process adds identity verification with two API operations — create the transaction, then retrieve it. The completion callback is a knock on the door, not the result; expiry fires nothing. Poll vs callback side by side, every hop raw, states walked live.",
+      "url": "http://localhost:7849",
+      "healthPath": "/api/health",
+      "composeFile": "verify-transactions-lab/docker-compose.yml",
+      "composeOverlays": [],
+      "pingProducts": [],
+      "notes": "Host-run: ./scripts/run.sh (port 7849). Mock needs no tenant and no credentials; the Verify service, Web Verify and the callback are in-process mocks with zero outbound calls. Docker: HOST_PORT=7849 docker compose up --build -d (published on 127.0.0.1 only). Real is owner-run: VTL_REAL_* in the lab's .env, the two operations against a real environment, the person completes Web Verify in their own browser. Product claims UNVERIFIED until that run.",
+      "repo": "https://github.com/curtismu7/verify-transactions-LAB",
+      "catalogId": "",
+      "alsoCatalogIds": [],
+      "tags": [
+        "pingone",
+        "ai-agent-security",
+        "simulated",
+        "learning"
+      ],
+      "where": "installed"
+    }
+  ]
+}

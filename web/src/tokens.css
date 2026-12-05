@@ -1,0 +1,18 @@
+/* Lab-only geometry. All colours come from standalone-ui.css and the pinned th-bridge.css. */
+:root {
+  --radius-sm: var(--r-sm);
+  --radius-md: var(--r-md);
+  --radius-lg: var(--r-lg);
+  --radius-pill: var(--r-pill);
+  --btn-radius: var(--radius-lg);
+  --font-size-3xs: var(--fs-xs);
+  --font-size-2xs: var(--fs-xs);
+  --font-size-xs: var(--fs-xs);
+  --font-size-sm: var(--fs-sm);
+  --font-size-base: var(--fs-md);
+  --font-size-lg: var(--fs-lg);
+  --font-size-xl: var(--fs-xl);
+  --font-sans: var(--font-primary);
+  --flow-info: var(--status-info);
+}
+html { font-size: var(--fs, 16px); }
