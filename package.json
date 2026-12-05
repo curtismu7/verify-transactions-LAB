@@ -17,7 +17,8 @@
     "reset": "node scripts/reset.mjs",
     "doctor": "node scripts/doctor.mjs",
     "talk-track": "node scripts/build-talk-track.mjs",
-    "content-pack": "node scripts/build-content-pack.mjs && node scripts/validate-content-pack.mjs"
+    "content-pack": "node scripts/build-content-pack.mjs && node scripts/validate-content-pack.mjs",
+    "build": "npm run build -w web"
   },
   "devDependencies": {
     "ajv": "^8.20.0"
