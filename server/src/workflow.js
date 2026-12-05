@@ -15,7 +15,7 @@ function hash(s) {
   return h;
 }
 
-export function createWorkflowEngine({ verifyClient, clock, onEvent = () => {}, envId = 'env-lab', callbackUrl }) {
+export function createWorkflowEngine({ verifyClient, clock, onEvent = () => {}, envId = 'env-lab', callbackUrl, real = () => false }) {
   const runs = new Map(); // runId -> run
   const refIndex = new Map(); // verificationRef -> runId (one active run per ref)
 
@@ -61,8 +61,13 @@ export function createWorkflowEngine({ verifyClient, clock, onEvent = () => {}, 
       if (run.transactionId) return { status: 409, body: { error: 'already_created', message: 'This run already created a Verify transaction.' } };
       const body = {
         verifyPolicy: run.policyId ? { id: run.policyId } : undefined,
+        // Mock: a fabricated (clearly fake) contact so the simulator can show the notification hop.
+        // Real: omit it — PingOne uses the real user's contact on file, and a fabricated phone/email
+        // is refused 400 (found live 2026-12-05).
         sendNotification: run.notify
-          ? { phone: `+1-555-01${String(Math.abs(hash(run.userId)) % 90 + 10)}`, email: `${run.userId}@example.invalid` }
+          ? (real()
+            ? undefined
+            : { phone: `+1-555-01${String(Math.abs(hash(run.userId)) % 90 + 10)}`, email: `${run.userId}@example.invalid` })
           : undefined,
       };
       if (run.pollMode === 'callback') {

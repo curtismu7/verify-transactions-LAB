@@ -39,7 +39,7 @@ export function readIntent(text) {
 // A person's name in the visitor's words: "verify Jordan Avery", "for Priya Natt". The name comes
 // AFTER a verb or preposition ("verify X", "for X", "let X ...") — the LAST such marker wins, so
 // "fail for Sam Okafor" reads Sam, not "the verification". A known non-person noun is not a name.
-const NAME_MARKERS = /\b(?:verify|verifying|for|let|call(?:ed)?|named?|is)\s+([a-z][a-z'-]*(?:\s+[a-z][a-z'-]*){0,1})/g;
+const NAME_MARKERS = /\b(?:verify|verifying|for|let|call(?:ed)?|named?|is|poll|checking?|re-?check(?:ing)?|abandon)\s+([a-z][a-z'-]*(?:\s+[a-z][a-z'-]*){0,1})/g;
 const NOT_A_PERSON = /^(the )?(weather|verification|flow|callback|process|run|request|transaction|policy|clock)$/;
 export function nameIn(low) {
   const markers = [...String(low || '').matchAll(NAME_MARKERS)];
@@ -57,20 +57,29 @@ export async function runChatCase(lab, read, req) {
   const events = [];
   const mark = (e) => events.push(e);
   const origin = `http://127.0.0.1:${process.env.PORT || 7849}`;
+  const modeOf = lab.mode ? lab.mode() : (req?.app?.locals?.mode ? req.app.locals.mode() : 'mock');
   const person = read.person || 'the person';
-  const userId = `user-${String(person).toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-  const displayName = inert(person.replace(/\b\w/g, (c) => c.toUpperCase()), 200);
+  // Real mode: the transaction must be created for the real configured user (a fabricated id is a
+  // 400 against the tenant). Mock: the visitor's words name a synthetic person and that's the point.
+  const isReal = lab.mode ? lab.mode() === 'real' : false;
+  const userId = isReal ? (process.env.VTL_REAL_USER_ID || 'user-' + String(person).toLowerCase().replace(/[^a-z0-9]+/g, '-')) : `user-${String(person).toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  const displayName = isReal ? 'Verified person (real tenant user)' : inert(person.replace(/\b\w/g, (c) => c.toUpperCase()), 200);
   const pollMode = read.case === 'callback' ? 'callback' : 'poll';
 
   const started = lab.engine.startRun({ userId, displayName, pollMode });
   mark({ kind: 'run-started', runId: started.id, userId, pollMode });
   const created = await lab.engine.createVerification(started.id);
   const txId = lab.engine.getRun(started.id)?.transactionId;
-  const createEvent = (lab.engine.getRun(started.id)?.result) || null;
-  mark({ kind: 'transaction-created', runId: started.id, transactionId: txId, userId, raw: createEvent ? { request: createEvent.request, response: createEvent.response } : null });
+  // Real mode also gets the create-response teaching hop with the real webVerificationUrl. The
+  // engine stores the raw pair on the run only on success; a refusal carries it on `created.body`.
+  const createSource = (txId && lab.engine.getRun(started.id)?.result) || (created.status !== 201 ? { request: created.raw?.request, response: created.body } : null);
+  const createBody = createSource ? { request: createSource.request, response: createSource.response } : null;
+  mark({ kind: 'transaction-created', runId: started.id, transactionId: txId, userId, raw: createBody });
 
   if (!txId) {
-    return { reply: { text: 'The Verify service refused the create, so I stopped.', outcome: 'ERROR' }, hops: hopsOf(events), runId: started.id };
+    const body = created.body || {};
+    const detail = body.message || body.error || body.detail || JSON.stringify(body).slice(0, 200) || 'no detail';
+    return { reply: { text: `The Verify service refused the create (${created.status}): ${detail}`, outcome: 'ERROR' }, hops: hopsOf(events, { mode: modeOf }), runId: started.id };
   }
 
   if (read.case === 'expire') {
@@ -87,7 +96,7 @@ export async function runChatCase(lab, read, req) {
         text: `${cap(displayName)} opened Web Verify and walked away. The transaction stays open until ${new Date(t.expiresAt).toLocaleTimeString()} and then expires on its own — and nothing fires a callback. The workflow finds out only when it asks. Watch it expire on the Run-it tab (the clock there is the demo clock).`,
         outcome: 'HOLD',
       },
-      hops: hopsOf(events, { mode: 'mock' }),
+      hops: hopsOf(events, { mode: modeOf }),
       runId: started.id,
       transactionId: txId,
     };
@@ -113,7 +122,7 @@ export async function runChatCase(lab, read, req) {
         text: `The callback arrived carrying a reference nothing in this app sent. I refused it (404) and changed nothing. ${cap(displayName)}'s verification itself ${finalStatus === 'SUCCESS' ? 'succeeded' : 'ended'}, and I read that from the GET — the transaction, not the knock, is the source of the result.`,
         outcome: finalStatus === 'SUCCESS' ? 'INFO' : 'DENY',
       },
-      hops: hopsOf(events, { mode: 'mock' }),
+      hops: hopsOf(events, { mode: modeOf }),
       runId: started.id,
       transactionId: txId,
     };
@@ -130,9 +139,29 @@ export async function runChatCase(lab, read, req) {
   }  const run = lab.engine.getRun(started.id);
   if (run.state === 'APPROVED') mark({ kind: 'verification-succeeded', runId: started.id, transactionId: txId });
   if (run.state === 'REJECTED') mark({ kind: 'verification-failed', runId: started.id, transactionId: txId });
+  if (run.state === 'EXPIRED') mark({ kind: 'verification-expired', runId: started.id, transactionId: txId });
+
+  // The reply claims only what the run shows. A still-open transaction (Real: the person has not
+  // done Web Verify yet) says exactly that, with the link, and is not an error.
+  if (run.state === 'AWAITING_VERIFICATION') {
+    const createHop = hopsOf(events, { mode: modeOf }).find((h) => h.title === 'Create the Verify transaction');
+    let url = null;
+    try { url = createHop?.hopDetail?.response?.webVerificationUrl || null; } catch { /* no hop detail */ }
+    return {
+      reply: {
+        who: 'Verification workflow',
+        outcome: 'HOLD',
+        text: `The real Verify transaction is open (${txId}). ${cap(displayName)} has not completed Web Verify yet, so the GET still says REQUESTED — that is the honest state, not an error. ${url ? `Complete the verification at ${url} (or its QR on the Run-it tab), then ask me to poll again.` : 'Complete Web Verify, then ask me to poll again.'}`,
+      },
+      hops: hopsOf(events, { mode: modeOf }),
+      runId: started.id,
+      transactionId: txId,
+      state: run.state,
+    };
+  }
 
   const reply = replyFor(read.case, run.state, finalStatus, displayName, pollMode);
-  return { reply, hops: hopsOf(events, { mode: 'mock' }), runId: started.id, transactionId: txId, state: run.state };
+  return { reply, hops: hopsOf(events, { mode: modeOf }), runId: started.id, transactionId: txId, state: run.state };
 }
 
 function replyFor(caseId, state, finalStatus, displayName, pollMode) {

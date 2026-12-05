@@ -67,10 +67,11 @@ export function createApp(env = process.env) {
       const engine = createWorkflowEngine({
         verifyClient, clock, envId: env.VTL_REAL_ENV_ID || 'env-lab', callbackUrl,
         onEvent: (e) => pushEvent(e),
+        real: () => mode() === 'real',
       });
       ws.set('lab', { clock, simulator, engine, verifyClient });
     }
-    return { wsName, ...ws.get('lab') };
+    return { wsName, mode, ...ws.get('lab') };
   }
 
   const api = express.Router();

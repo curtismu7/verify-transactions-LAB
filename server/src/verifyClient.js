@@ -20,14 +20,22 @@ export function createVerifyClient({ mode, simulator, real }) {
     /** Article Step 1. Returns { status, body, traceparent, raw }. */
     async createTransaction({ envId, userId, body, traceparent }) {
       const trace = traceparent ? childOf(traceparent) : newTrace();
-      if (mode() === 'real') return real.createTransaction({ envId, userId, body, traceparent: trace.traceparent });
+      if (mode() === 'real') {
+        const r = await real.createTransaction({ envId, userId, body, traceparent: trace.traceparent });
+        // Real mode keeps the raw pair too (secrets redacted by the transport's own redaction): the
+        // teaching hop shows the real webVerificationUrl. The bearer is never present here.
+        return { ...r, traceparent: trace.traceparent, raw: { request: { method: 'POST', path: `/v1/environments/${envId}/users/${userId}/verifyTransactions`, body }, response: r.body } };
+      }
       const res = simulator.createTransaction({ envId, userId, body });
       return { ...res, traceparent: trace.traceparent, raw: { request: { method: 'POST', path: `/v1/environments/${envId}/users/${userId}/verifyTransactions`, body: redact(body) }, response: res.body } };
     },
     /** Article Step 2. Returns { status, body, traceparent, raw }. */
     async getTransaction({ envId, userId, transactionId, traceparent }) {
       const trace = traceparent ? childOf(traceparent) : newTrace();
-      if (mode() === 'real') return real.getTransaction({ envId, userId, transactionId, traceparent: trace.traceparent });
+      if (mode() === 'real') {
+        const r = await real.getTransaction({ envId, userId, transactionId, traceparent: trace.traceparent });
+        return { ...r, traceparent: trace.traceparent, raw: { request: { method: 'GET', path: `/v1/environments/${envId}/users/${userId}/verifyTransactions/${transactionId}` }, response: r.body } };
+      }
       const res = simulator.getTransaction({ envId, userId, transactionId });
       return { ...res, traceparent: trace.traceparent, raw: { request: { method: 'GET', path: `/v1/environments/${envId}/users/${userId}/verifyTransactions/${transactionId}` }, response: res.body } };
     },

@@ -3,13 +3,13 @@
 // Transactions API. Errors are named JSON ({error, message}), never HTML, never a hang (rule 23).
 // The client secret is write-only: it goes into the token request and is never stored, returned
 // or logged.
-import { pingOneApiHost } from './safety.js';
+import { pingOneApiHost, pingOneAuthHost } from './safety.js';
 
 const TOKEN_TTL_MS = 55 * 60 * 1000; // ask for a new token just before expiry
 
 export function createRealTransport(env = process.env, fetchImpl = globalThis.fetch) {
   const { host, url: apiBase } = pingOneApiHost(env.VTL_REAL_REGION);
-  const authHost = env.VTL_REAL_AUTH_HOST || `auth.${host}`;
+  const authHost = env.VTL_REAL_AUTH_HOST || pingOneAuthHost(env.VTL_REAL_REGION);
   const envId = env.VTL_REAL_ENV_ID;
   const clientId = env.VTL_REAL_WORKER_CLIENT_ID;
   const clientSecret = env.VTL_REAL_WORKER_CLIENT_SECRET;
@@ -17,10 +17,13 @@ export function createRealTransport(env = process.env, fetchImpl = globalThis.fe
 
   async function accessToken() {
     if (cached.token && Date.now() - cached.at < TOKEN_TTL_MS) return cached.token;
+    // PingOne workers reject client_secret_post here ("Unsupported authentication method"):
+    // client_secret_basic is the working method (verified live 2026-12-05).
+    const basic = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
     const res = await fetchImpl(`https://${authHost}/${envId}/as/token`, {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: clientId, client_secret: clientSecret }),
+      headers: { authorization: `Basic ${basic}`, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'client_credentials' }),
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) {

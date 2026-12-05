@@ -110,8 +110,18 @@ const REGION_HOSTS = {
   na: 'api.pingone.com', eu: 'api.eu.pingone.com', ca: 'api.ca.pingone.com',
   ap: 'api.apsoutheast.pingone.com', asia: 'api.apsoutheast.pingone.com',
 };
+// The token endpoint lives on auth.<cluster root>, not auth.<api host> (verified live 2026-12-05:
+// auth.api.pingone.com does not resolve; auth.pingone.com does).
+const REGION_AUTH_HOSTS = {
+  na: 'auth.pingone.com', eu: 'auth.pingone.eu', ca: 'auth.pingone.ca',
+  ap: 'auth.pingone.asia', asia: 'auth.pingone.asia',
+};
 export function pingOneApiHost(region) {
   const r = String(region || '').toLowerCase();
   const host = REGION_HOSTS[r] || 'api.pingone.com';
   return { host, url: `https://${host}` };
+}
+export function pingOneAuthHost(region) {
+  const r = String(region || '').toLowerCase();
+  return REGION_AUTH_HOSTS[r] || 'auth.pingone.com';
 }

@@ -23,9 +23,11 @@ test('the shelf entry is valid and portable: relative composeFile, loopback url,
   assert.ok(!/\/Users\//.test(JSON.stringify(e)), 'no absolute home path');
   // tags only from the family taxonomy (when the sibling shelf checkout exists; CI checks the
   // merged entry against the registry there instead)
-  const tagsPath = path.join(root, '../demo-shelf-LAB/data/tags.json');
+  const tagsPath = path.join(root, 'demo-shelf-LAB/data/tags.json');
   if (fs.existsSync(tagsPath)) {
-    const tags = new Set(JSON.parse(fs.readFileSync(tagsPath, 'utf8')).flatMap((g) => g.tags.map((t) => t.id)));
+    const parsed = JSON.parse(fs.readFileSync(tagsPath, 'utf8'));
+    const groups = Array.isArray(parsed) ? parsed : parsed.groups || [];
+    const tags = new Set(groups.flatMap((g) => (g.tags || []).map((t) => t.id)));
     for (const t of e.tags) assert.ok(tags.has(t), `tag ${t} is in the family taxonomy`);
   }
 });

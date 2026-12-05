@@ -67,8 +67,8 @@ test('PingOne API host derives from region; unknown region falls back safely', (
 
 test('netguard allowlist for Real mode is exactly the two PingOne hosts; Mock passes none', () => {
   const real = realNetguardAllowlist({ VTL_REAL_REGION: 'eu' });
-  assert.deepEqual(real.sort(), ['api.eu.pingone.com', 'auth.api.eu.pingone.com']);
-  assert.deepEqual(realNetguardAllowlist({}), ['api.pingone.com', 'auth.api.pingone.com']);
+  assert.deepEqual(real.sort(), ['api.eu.pingone.com', 'auth.pingone.eu']);
+  assert.deepEqual(realNetguardAllowlist({}), ['api.pingone.com', 'auth.pingone.com']);
 });
 
 test('netguard blocks an outbound attempt and records it', async () => {

@@ -5,7 +5,7 @@
 import dns from 'node:dns';
 import net from 'node:net';
 import dgram from 'node:dgram';
-import { isLoopbackHost, pingOneApiHost } from './safety.js';
+import { isLoopbackHost, pingOneApiHost, pingOneAuthHost } from './safety.js';
 
 let active = null;
 
@@ -95,7 +95,7 @@ export function installNetguard(extraAllowed = []) {
 // Mock passes no allowlist at all (zero outbound). Never returns tenant ids or credentials.
 export function realNetguardAllowlist(env = process.env) {
   const { host } = pingOneApiHost(env.VTL_REAL_REGION);
-  const authHost = env.VTL_REAL_AUTH_HOST || `auth.${host}`;
+  const authHost = env.VTL_REAL_AUTH_HOST || pingOneAuthHost(env.VTL_REAL_REGION);
   return [host, authHost];
 }
 
