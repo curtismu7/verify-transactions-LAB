@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
 import Json from "../components/JsonPane";
 import "./run-observability.css";
 
@@ -80,20 +80,29 @@ const normRows = (list) => {
     return { ...r, id, layer: txt(r.layer), product: txt(r.product), message: txt(r.message), outcome: txt(r.outcome), origin: txt(r.origin), at: r.at ? txt(r.at) : null, atExact: r.atExact ? txt(r.atExact) : undefined };
   });
 };
-// The table keeps its native semantics. Only where the CSS turns table parts into blocks (narrow screens) do the ARIA roles go on, because some
-// browsers drop the table semantics of a display:block table.
-const NARROW = "(max-width: 760px)";
-function useNarrow() {
+// The table keeps its native semantics. Only where the CSS turns table parts into blocks (a narrow panel) do the ARIA roles go on, because some
+// browsers drop the table semantics of a display:block table. Narrow means the PANEL is at most 900px wide, not only the screen: a lab can put the
+// panel in a side column of a wide page. One state drives both the stacked CSS (data-narrow on the section) and the roles, so they never disagree.
+const NARROW_PX = 900;
+const NARROW = `(max-width: ${NARROW_PX}px)`;
+function useNarrow(ref) {
   const get = () => (typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(NARROW).matches : false);
   const [narrow, setNarrow] = useState(get);
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return undefined;
-    const mq = window.matchMedia(NARROW);
-    const on = () => setNarrow(mq.matches);
+  // A layout effect, and one measure before paint, so a panel in a side column never paints the squeezed table first (the panel remounts per run).
+  useLayoutEffect(() => {
+    const mq = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(NARROW) : null;
+    const el = ref.current;
+    const first = el?.getBoundingClientRect?.().width;
+    let width = first > 0 ? first : Infinity;   // 0 = hidden or not laid out (jsdom): the observer reports the real width later
+    const on = () => setNarrow(Boolean(mq?.matches) || width <= NARROW_PX);
+    const ro = el && typeof ResizeObserver === "function"
+      ? new ResizeObserver((entries) => { const w = entries?.[entries.length - 1]?.contentRect?.width; if (typeof w === "number") width = w; on(); })
+      : null;
+    ro?.observe(el);
     on();
-    mq.addEventListener?.("change", on);
-    return () => mq.removeEventListener?.("change", on);
-  }, []);
+    mq?.addEventListener?.("change", on);
+    return () => { ro?.disconnect(); mq?.removeEventListener?.("change", on); };
+  }, [ref]);
   return narrow;
 }
 
@@ -253,7 +262,8 @@ function Panel({ record, source: given, streams, title = "What each layer logged
   const [open, setOpen] = useState(() => new Set());
   const keys = Array.isArray(hot) ? hot : HOT;
   const source = given === "mock" || given === "real" ? given : null;
-  const narrow = useNarrow();
+  const panel = useRef(null);
+  const narrow = useNarrow(panel);
   const role = (r) => (narrow ? r : undefined);
   const rows = useMemo(() => (Array.isArray(record?.rows) ? normRows(record.rows).sort(byTime) : []), [record]);
   const shown = layer ? rows.filter((r) => r.layer === layer) : rows;
@@ -364,7 +374,7 @@ function Panel({ record, source: given, streams, title = "What each layer logged
   }
 
   return (
-    <section className="ro" data-testid="run-observability" aria-label={title}>
+    <section ref={panel} className="ro" data-testid="run-observability" data-narrow={narrow ? "true" : "false"} aria-label={title}>
       {head}
       {body}
       <Streams streams={streams} />
