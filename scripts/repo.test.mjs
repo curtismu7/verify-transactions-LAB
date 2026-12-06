@@ -20,6 +20,9 @@ test('the shelf entry is valid and portable: relative composeFile, loopback url,
   assert.equal(e.healthPath, '/api/health');
   assert.match(e.url, /^http:\/\/localhost:7849$/);
   assert.ok(!path.isAbsolute(e.composeFile), 'composeFile must be relative or a placeholder');
+  // matches the shelf registry: catalog id D155, compose path under the meta repo's standalone/ folder
+  assert.equal(e.catalogId, 'D155');
+  assert.equal(e.composeFile, 'verify-transactions-LAB/docker-compose.yml');
   assert.ok(!/\/Users\//.test(JSON.stringify(e)), 'no absolute home path');
   // tags only from the family taxonomy (when the sibling shelf checkout exists; CI checks the
   // merged entry against the registry there instead)
