@@ -115,8 +115,8 @@ export async function runChatCase(lab, read, req) {
     const bogusRef = sent?.headers?.['x-verification-ref'] || 'ref_none';
     const handled = await lab.engine.handleCallback({ headers: { 'x-verification-ref': bogusRef } });
     mark({ kind: 'callback-uncorrelated', status: handled.status });
-    const done = lab.simulator.getTransaction({ envId: 'env-lab', userId, transactionId: txId });
-    mark({ kind: 'transaction-retrieved', runId: started.id, status: done.body?.transactionStatus?.status, via: 'poll', raw: { request: { method: 'GET', url: `/v1/environments/env-lab/users/${userId}/verifyTransactions/${txId}` }, response: done.body } });
+    const done = lab.simulator.getTransaction({ envId: lab.envId, userId, transactionId: txId });
+    mark({ kind: 'transaction-retrieved', runId: started.id, status: done.body?.transactionStatus?.status, via: 'poll', raw: { request: { method: 'GET', url: `/v1/environments/${lab.envId}/users/${userId}/verifyTransactions/${txId}` }, response: done.body } });
     return {
       reply: {
         text: `The callback arrived carrying a reference nothing in this app sent. I refused it (404) and changed nothing. ${cap(displayName)}'s verification itself ${finalStatus === 'SUCCESS' ? 'succeeded' : 'ended'}, and I read that from the GET — the transaction, not the knock, is the source of the result.`,
@@ -132,10 +132,10 @@ export async function runChatCase(lab, read, req) {
     const ref = lab.engine.getRun(started.id)?.verificationRef;
     const handled = await lab.engine.handleCallback({ headers: { 'x-verification-ref': ref } });
     mark({ kind: 'callback-received', runId: started.id, status: handled.status });
-    mark({ kind: 'transaction-retrieved', runId: started.id, transactionId: txId, status: handled.body?.transactionStatus?.status, via: 'callback', raw: { request: { method: 'GET', url: `/v1/environments/env-lab/users/${userId}/verifyTransactions/${txId}` }, response: handled.body } });
+    mark({ kind: 'transaction-retrieved', runId: started.id, transactionId: txId, status: handled.body?.transactionStatus?.status, via: 'callback', raw: { request: { method: 'GET', url: `/v1/environments/${lab.envId}/users/${userId}/verifyTransactions/${txId}` }, response: handled.body } });
   } else {
     const polled = await lab.engine.retrieveTransaction(started.id, { via: 'poll' });
-    mark({ kind: 'transaction-retrieved', runId: started.id, transactionId: txId, status: polled.body?.transactionStatus?.status, via: 'poll', raw: { request: { method: 'GET', url: `/v1/environments/env-lab/users/${userId}/verifyTransactions/${txId}` }, response: polled.body } });
+    mark({ kind: 'transaction-retrieved', runId: started.id, transactionId: txId, status: polled.body?.transactionStatus?.status, via: 'poll', raw: { request: { method: 'GET', url: `/v1/environments/${lab.envId}/users/${userId}/verifyTransactions/${txId}` }, response: polled.body } });
   }  const run = lab.engine.getRun(started.id);
   if (run.state === 'APPROVED') mark({ kind: 'verification-succeeded', runId: started.id, transactionId: txId });
   if (run.state === 'REJECTED') mark({ kind: 'verification-failed', runId: started.id, transactionId: txId });

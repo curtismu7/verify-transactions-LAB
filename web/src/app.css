@@ -64,7 +64,9 @@
 .page .lede { color: var(--muted); margin: 0 0 16px; max-width: 70ch; }
 
 /* The chat's evidence column: hop list + the selected hop's raw call. */
-.evidence-stack { display: grid; gap: 10px; }
+.evidence-stack { display: grid; gap: 10px; min-width: 0; }
+.evidence-stack .notice { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.evidence-stack .ev-hops { min-width: 0; }
 .ev-hops { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .ev-hops button {
   display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left; font: inherit;
@@ -73,6 +75,8 @@
 .ev-hops button[aria-pressed="true"] { background: var(--surface-2); box-shadow: inset 0 -2px 0 var(--accent); font-weight: 700; }
 .ev-hops .ev-n { font-family: var(--font-mono); color: var(--muted); font-size: 13px; }
 .ev-hops .ev-who { color: var(--muted); font-size: 13px; margin-left: auto; }
+.ev-url { color: var(--status-info); overflow-wrap: anywhere; }
+.hop-panes { display: grid; gap: 10px; min-width: 0; }
 
 /* Work frame (AgentRunLayout): two columns, fold to one under 900px. */
 .work { display: grid; grid-template-columns: minmax(340px, 5fr) minmax(320px, 4fr); gap: 16px; align-items: start; }

@@ -71,7 +71,7 @@ export function createApp(env = process.env) {
       });
       ws.set('lab', { clock, simulator, engine, verifyClient });
     }
-    return { wsName, mode, ...ws.get('lab') };
+    return { wsName, mode, envId: env.VTL_REAL_ENV_ID || 'env-lab', ...ws.get('lab') };
   }
 
   const api = express.Router();

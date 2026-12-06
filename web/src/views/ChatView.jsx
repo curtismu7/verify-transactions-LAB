@@ -13,12 +13,33 @@ import '../agent-run/agent-run.css';
 const CHAT_HOPS = (hops) => (Array.isArray(hops) ? hops : []);
 
 // The evidence for one turn: the run's hops with their raw request/response.
+function findUrl(o, depth = 0, seen = new Set()) {
+  if (!o || typeof o !== 'object' || depth > 6 || seen.has(o)) return null;
+  seen.add(o);
+  for (const [k, v] of Object.entries(o)) {
+    if (k === 'webVerificationUrl' && typeof v === 'string') return v;
+    const found = findUrl(v, depth + 1, seen);
+    if (found) return found;
+  }
+  return null;
+}
+
 function TurnEvidence({ hops, selected, onSelect }) {
   const list = CHAT_HOPS(hops);
   if (!list.length) return <p className="empty">No calls in this run yet.</p>;
   const hop = list.find((h) => String(h.n) === String(selected)) || list[list.length - 1];
+  const raw = hop.hopDetail || {};
+  const verifyUrl = findUrl(raw.response) || findUrl(raw.request);
   return (
     <div className="evidence-stack">
+      {verifyUrl && (
+        <div className="notice" data-tone="info">
+          <p className="notice__body">
+            Real Web Verify link — open it, complete the check, then ask me to poll again:{' '}
+            <a href={verifyUrl} target="_blank" rel="noreferrer" className="ev-url">{verifyUrl}</a>
+          </p>
+        </div>
+      )}
       <ol className="ev-hops" aria-label="Calls in this run">
         {list.map((h) => (
           <li key={h.n}>
@@ -32,11 +53,11 @@ function TurnEvidence({ hops, selected, onSelect }) {
           </li>
         ))}
       </ol>
-      {hop && (hop.lab?.hops || hop) && (
-        <JsonPane
-          name={`Hop ${hop.n}: ${hop.title}`}
-          value={{ request: hop.hopDetail?.request ?? null, response: hop.hopDetail?.response ?? null, verdict: hop.verdict, mock: hop.mock }}
-        />
+      {hop && (
+        <div className="hop-panes">
+          <JsonPane name={`Hop ${hop.n} request — ${hop.title}`} value={raw.request ?? null} decode={false} />
+          <JsonPane name={`Hop ${hop.n} response — ${hop.title}`} value={raw.response ?? null} hot={['webVerificationUrl', 'transactionStatus', 'status', 'expiresAt', 'id']} />
+        </div>
       )}
     </div>
   );
