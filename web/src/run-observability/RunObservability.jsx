@@ -351,8 +351,8 @@ function Panel({ record, source: given, streams, title = "What each layer logged
                   );
                   return (
                     <React.Fragment key={r.id}>
-                      {/* The whole line opens its details; the Time button is the keyboard path (its click bubbles here, so one handler). */}
-                      <tr className="ro-row" data-testid={`ro-row-${r.id}-line`} data-layer={r.layer} data-outcome={r.outcome} data-origin={r.origin} data-open={isOpen ? "true" : "false"} onClick={() => toggle(r.id)}>
+                      {/* The whole line opens its details; the Time button is the keyboard path (its click bubbles here, so one handler). Selecting text to copy it does not toggle. */}
+                      <tr className="ro-row" data-testid={`ro-row-${r.id}-line`} data-layer={r.layer} data-outcome={r.outcome} data-origin={r.origin} data-open={isOpen ? "true" : "false"} onClick={() => { if (!window.getSelection?.()?.toString()) toggle(r.id); }}>
                         <td className="ro-time">
                           <button type="button" className="ro-expand" aria-expanded={isOpen} aria-controls={isOpen ? `ro-x-${r.id}` : undefined} aria-label={narrow ? `${timeOf(r)}, ${LABEL[r.layer] || r.layer}: details` : undefined}>
                             <span aria-hidden="true">{isOpen ? "▾" : "▸"}</span> {narrow ? clockOf(r) : timeOf(r)}
@@ -364,6 +364,7 @@ function Panel({ record, source: given, streams, title = "What each layer logged
                           <td className="ro-result">
                             <span className="ro-chip" data-outcome={r.outcome}>{OUTCOME_LABEL[r.outcome] || r.outcome}</span>
                             <span className="ro-chip" data-origin={r.origin}>{ORIGIN_LABEL[r.origin] || r.origin}</span>
+                            {tags}
                           </td>
                         ) : (
                           <>

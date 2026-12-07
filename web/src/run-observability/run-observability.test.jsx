@@ -226,6 +226,27 @@ describe("RunObservability", () => {
     } finally { window.matchMedia = original; }
   });
 
+  test("a narrow line keeps its honesty tags (UNVERIFIED shape, time window) on the line, not only in the details", () => {
+    const original = window.matchMedia;
+    window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+    try {
+      render(<RunObservability record={realRecord} source="real" />);
+      const result = screen.getByTestId("ro-row-r5-line").querySelector(".ro-result");
+      expect(result).toHaveTextContent("UNVERIFIED shape");
+      expect(result).toHaveTextContent("time window");
+    } finally { window.matchMedia = original; }
+  });
+
+  test("selecting text on a line to copy it does not open or close the line", () => {
+    render(<RunObservability record={realRecord} source="real" />);
+    const original = window.getSelection;
+    window.getSelection = () => ({ toString: () => "inprogress" });
+    try {
+      fireEvent.click(screen.getByTestId("ro-row-r1-line").querySelectorAll("td")[4]);
+      expect(screen.queryByTestId("ro-detail-r1")).toBeNull();
+    } finally { window.getSelection = original; }
+  });
+
   test("a click on the Time button opens the line once (the button and the line share one handler)", () => {
     render(<RunObservability record={realRecord} source="real" />);
     const btn = within(screen.getByTestId("ro-row-r1-line")).getByRole("button");
