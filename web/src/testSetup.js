@@ -8,7 +8,16 @@ afterEach(() => { cleanup(); try { sessionStorage.clear(); } catch { /* no stora
 class RO { observe() {} unobserve() {} disconnect() {} }
 globalThis.ResizeObserver ??= RO;
 globalThis.DOMMatrixReadOnly ??= class { constructor() { this.m22 = 1; } };
+// React Flow measures nodes; jsdom otherwise reports zero-sized boxes and renders no node details.
+Object.defineProperties(HTMLElement.prototype, {
+  offsetWidth: { configurable: true, get() { return 200; } },
+  offsetHeight: { configurable: true, get() { return 80; } },
+});
 if (!globalThis.IntersectionObserver) globalThis.IntersectionObserver = RO;
+// jsdom does not implement scrolling into view; shared evidence tests spy on this browser method.
+if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) Element.prototype.scrollIntoView = function scrollIntoView() {};
+if (typeof window !== 'undefined') window.scrollTo = () => {};
+if (typeof Element !== 'undefined' && !Element.prototype.scrollTo) Element.prototype.scrollTo = function scrollTo() {};
 if (typeof window !== 'undefined' && !window.matchMedia) {
   window.matchMedia = (q) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
 }

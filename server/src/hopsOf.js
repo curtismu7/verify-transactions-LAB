@@ -50,6 +50,9 @@ export function hopsOf(events, { mode = 'mock' } = {}) {
         mock: mode !== 'real',
       }, catalog, {}),
       title: TITLES[e.kind],
+      // The shared evidence components read request/response directly; retain hopDetail for existing consumers.
+      request: e.raw?.request || null,
+      response: e.raw?.response || null,
       hopDetail: { request: e.raw?.request || null, response: e.raw?.response || null },
       lab: { runId: e.runId, transactionId: e.transactionId, via: e.via },
     };

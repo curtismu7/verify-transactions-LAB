@@ -1,6 +1,7 @@
 // The Run-it view: the calling application's console. Start a run, create the Verify
 // transaction (op 1), watch the states, complete via poll or callback, and see every raw hop.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+
 import { api, ApiError } from '../api.js';
 import JsonPane from '../components/JsonPane.jsx';
 import RunObservability from '../run-observability/RunObservability.jsx';
@@ -21,22 +22,30 @@ export default function RunIt({ mode, vertical }) {
   const [record, setRecord] = useState(null);
   const [openTrace, setOpenTrace] = useState(null); // runId -> show trace
   const autoRef = useRef(null);
+  const resetGeneration = useRef(0);
 
   const refresh = useCallback(async () => {
+    const generation = resetGeneration.current;
     try {
       const [r, t] = await Promise.all([api.listRuns(), api.webverifyList()]);
+      if (generation !== resetGeneration.current) return;
       setRuns(r.runs);
       setTxs(t.transactions);
       setLastError(null);
     } catch (e) {
-      setLastError(e instanceof ApiError ? `${e.error}: ${e.message}` : String(e.message));
+      if (generation === resetGeneration.current) setLastError(e instanceof ApiError ? `${e.error}: ${e.message}` : String(e.message));
     }
   }, []);
 
   useEffect(() => {
     api.scenarios().then(setScenarios).catch(() => {});
     refresh();
-    const onReset = () => { setRecord(null); refresh(); };
+    const onReset = (event) => {
+      // Clear at Reset start and reject older polls; completion refreshes only after the server clears state.
+      if (event.detail?.resetComplete) { refresh(); return; }
+      resetGeneration.current += 1;
+      setRuns([]); setTxs([]); setRecord(null); setOpenTrace(null); setLastError(null);
+    };
     window.addEventListener('vtl:reset', onReset);
     return () => window.removeEventListener('vtl:reset', onReset);
   }, [refresh]);
@@ -49,7 +58,11 @@ export default function RunIt({ mode, vertical }) {
   }, [refresh]);
 
   const loadRecord = useCallback(async () => {
-    try { setRecord(await api.runRecord()); } catch { /* no run yet: the empty state shows */ }
+    const generation = resetGeneration.current;
+    try {
+      const next = await api.runRecord();
+      if (generation === resetGeneration.current) setRecord(next);
+    } catch { /* no run yet: the empty state shows */ }
   }, []);
 
   useEffect(() => { loadRecord(); }, [loadRecord, runs]);
