@@ -18,8 +18,12 @@ function hash(s) {
 export function createWorkflowEngine({ verifyClient, clock, onEvent = () => {}, envId = 'env-lab', callbackUrl, real = () => false }) {
   const runs = new Map(); // runId -> run
   const refIndex = new Map(); // verificationRef -> runId (one active run per ref)
+  let generation = 0;
 
   function logEvent(kind, data) { onEvent({ at: new Date(clock.now()).toISOString(), kind, ...data }); }
+  function retired() {
+    return { status: 409, body: { error: 'run-reset', message: 'Reset retired this run while its Verify operation was in flight. No state was changed.' } };
+  }
 
   return {
     /** Start a workflow run: the business request that needs verification. */
@@ -59,6 +63,7 @@ export function createWorkflowEngine({ verifyClient, clock, onEvent = () => {}, 
       const run = runs.get(runId);
       if (!run) return { status: 404, body: { error: 'not_found', message: 'No such workflow run.' } };
       if (run.transactionId) return { status: 409, body: { error: 'already_created', message: 'This run already created a Verify transaction.' } };
+      const generationAtStart = generation;
       const body = {
         verifyPolicy: run.policyId ? { id: run.policyId } : undefined,
         // Mock: a fabricated (clearly fake) contact so the simulator can show the notification hop.
@@ -75,6 +80,9 @@ export function createWorkflowEngine({ verifyClient, clock, onEvent = () => {}, 
         body.callback = { url: callbackUrl, headers: { 'x-verification-ref': run.verificationRef } };
       }
       const res = await verifyClient.createTransaction({ envId, userId: run.userId, body });
+      // Reset cannot recall an upstream operation, but its late answer must not restore retired
+      // runs, correlation refs or evidence. The caller receives only the no-state-change error.
+      if (generation !== generationAtStart || runs.get(runId) !== run) return retired();
       if (res.status !== 201) {
         logEvent('create-verification-failed', { runId: run.id, status: res.status });
         return res;
@@ -101,7 +109,9 @@ export function createWorkflowEngine({ verifyClient, clock, onEvent = () => {}, 
       const run = runs.get(runId);
       if (!run) return { status: 404, body: { error: 'not_found', message: 'No such workflow run.' } };
       if (!run.transactionId) return { status: 409, body: { error: 'no_transaction', message: 'Create the Verify transaction first.' } };
+      const generationAtStart = generation;
       const res = await verifyClient.getTransaction({ envId, userId: run.userId, transactionId: run.transactionId });
+      if (generation !== generationAtStart || runs.get(runId) !== run) return retired();
       if (via === 'poll') run.pollCount += 1;
       run.updatedAt = new Date(clock.now()).toISOString();
       if (res.status === 200) {
@@ -135,6 +145,7 @@ export function createWorkflowEngine({ verifyClient, clock, onEvent = () => {}, 
      * Returns what the engine did, for the UI and tests.
      */
     async handleCallback({ headers }) {
+      const generationAtStart = generation;
       const ref = String(headers?.['x-verification-ref'] || '');
       const runId = ref ? refIndex.get(ref) : null;
       if (!runId) {
@@ -142,15 +153,20 @@ export function createWorkflowEngine({ verifyClient, clock, onEvent = () => {}, 
         return { status: 404, body: { error: 'uncorrelated_callback', message: 'No workflow run matches this verification reference.' } };
       }
       const run = runs.get(runId);
+      const handled = await this.retrieveTransaction(runId, { via: 'callback' });
+      if (handled.body?.error === 'run-reset') return handled;
+      if (generation !== generationAtStart || runs.get(runId) !== run) return retired();
+      // An upstream refusal must not be marked or returned as a received callback.
+      if (handled.status !== 200) return handled;
       run.callbackReceived = true;
-      run.callbackDeliveries += 1; // duplicates stay idempotent: the GET below is the same call
+      run.callbackDeliveries += 1; // duplicates stay idempotent: every result still comes from the GET
       logEvent('callback-received', { runId: run.id, ref: `${ref.slice(0, 8)}…`, delivery: run.callbackDeliveries });
-      // The contract: correlate, then GET. Never treat the callback itself as the outcome.
-      return this.retrieveTransaction(run.id, { via: 'callback' });
+      // The GET, never the signal, established the result; its raw operation is retained here.
+      return handled;
     },
 
     getRun(runId) { return runs.get(runId) || null; },
     listRuns() { return [...runs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)); },
-    reset() { runs.clear(); refIndex.clear(); },
+    reset() { generation += 1; runs.clear(); refIndex.clear(); },
   };
 }

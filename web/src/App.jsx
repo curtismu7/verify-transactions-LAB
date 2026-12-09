@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import TopMenu, { applyFontSize } from './top-menu/TopMenu.jsx';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ShellBar from './top-menu/ShellBar.jsx';
 import ModeModal from './mode-modal/ModeModal.jsx';
 import TalkTrackDialog from './talk-track/TalkTrackDialog.jsx';
 import { api, ApiError } from './api.js';
@@ -10,7 +10,7 @@ import LearnView from './views/LearnView.jsx';
 import ChatView from './views/ChatView.jsx';
 
 const TABS = [
-  { id: 'chat', label: 'Chat' },
+  { id: 'console', label: 'Console' },
   { id: 'run', label: 'Run it' },
   { id: 'diagram', label: 'Diagram' },
   { id: 'webverify', label: 'Web Verify' },
@@ -20,7 +20,7 @@ const TABS = [
 export default function App() {
   const [info, setInfo] = useState(null);
   const [error, setError] = useState(null);
-  const [tab, setTab] = useState('chat');
+  const [tab, setTab] = useState('console');
   const [theme, setTheme] = useState(() => localStorage.getItem('vtl.theme') || 'auto');
   const [fontSize, setFontSize] = useState(() => localStorage.getItem('vtl.fontSize') || 'M');
   const [present, setPresent] = useState(false);
@@ -30,6 +30,29 @@ export default function App() {
   const [verticals, setVerticals] = useState([]);
   const [shelfUrl, setShelfUrl] = useState(null);
   const [version, setVersion] = useState(null);
+  const [kitExtra, setKitExtra] = useState(null);
+  const kitDestination = useRef('console');
+  const pendingKitScroll = useRef(false);
+  const agentHost = useRef(null);
+  const agentReset = useRef(null);
+  const committedMode = useRef(null);
+  const modeQueue = useRef(Promise.resolve());
+  const retireQueue = useRef(Promise.resolve());
+  const agentEpoch = useRef(0);
+  const resetRequests = useRef(new Map());
+  committedMode.current = info?.source || null;
+  const advanceAgentEpoch = useCallback(() => {
+    agentEpoch.current += 1;
+    agentReset.current?.();
+    return agentEpoch.current;
+  }, []);
+  const placeAgent = useCallback((node) => {
+    if (node && agentHost.current && node.parentNode !== agentHost.current) agentHost.current.appendChild(node);
+  }, []);
+  const returnToConsole = useCallback(() => {
+    const button = document.querySelector('[data-testid="extra-view-switch"], [data-testid="extra-view-switch-sheet"]');
+    if (button?.textContent?.includes('Console view')) button.click();
+  }, []);
 
   // Rule 29: the browser tab names what the demo shows (jsdom does not read index.html's title).
   useEffect(() => {
@@ -54,7 +77,7 @@ export default function App() {
     try {
       const i = await api.info();
       setInfo(i);
-      setError(null);
+      // A refresh reports mode availability; it must not erase a just-displayed operation failure.
     } catch (e) {
       setError(e instanceof ApiError ? `${e.error}: ${e.message}` : String(e.message));
     }
@@ -84,21 +107,91 @@ export default function App() {
   const mode = info?.source || 'mock';
   const realAvailable = Boolean(info?.realAvailable);
 
-  const switchMode = useCallback(async (next) => {
-    try {
-      await api.setMode(next);
-    } catch (e) {
-      // 409 real-not-configured: keep the toggle honest; the tooltip already says why.
-      if (!(e instanceof ApiError)) setError(String(e.message));
-    }
-    await loadInfo();
-  }, [loadInfo]);
+  const retireWorkspace = useCallback((operation, { preserveOnFailure = false } = {}) => {
+    const retire = () => {
+      returnToConsole();
+      const epoch = advanceAgentEpoch();
+      window.dispatchEvent(new CustomEvent('vtl:reset', { detail: { resetComplete: false, epoch } }));
+      return epoch;
+    };
+    if (!preserveOnFailure) retire();
+    const requestedEpoch = agentEpoch.current;
+    // Mode and Reset share one server operation queue. A Reset entered after a mode selection
+    // cannot overtake that transition and let it erase the post-Reset conversation.
+    const previous = retireQueue.current;
+    const current = previous.catch(() => {}).then(async () => {
+      const result = await operation();
+      // A newer Reset owns the UI and has already cleared it. The earlier mode must not clear a
+      // second time when it completes. A failure never retires the existing conversation.
+      if (preserveOnFailure && requestedEpoch === agentEpoch.current
+        && resetRequests.current.get(requestedEpoch) === current) retire();
+      return result;
+    });
+    const epoch = agentEpoch.current;
+    retireQueue.current = current;
+    resetRequests.current.set(epoch, current);
+    const notify = (resetComplete) => {
+      window.dispatchEvent(new CustomEvent('vtl:reset', { detail: { resetComplete, epoch } }));
+      if (resetRequests.current.get(epoch) === current) resetRequests.current.delete(epoch);
+    };
+    current.then(() => notify(true), () => notify(false));
+    return current;
+  }, [advanceAgentEpoch, returnToConsole]);
 
-  const onReset = useCallback(async () => {
-    try { await api.reset(); } catch { /* reset of a not-running lab is harmless */ }
-    await loadInfo();
-    window.dispatchEvent(new CustomEvent('vtl:reset'));
-  }, [loadInfo]);
+  const switchMode = useCallback((next) => {
+    // Serialize selections from this browser; the server independently retires old transport runs.
+    modeQueue.current = modeQueue.current.then(async () => {
+      const beforeMode = committedMode.current;
+      if (beforeMode === next) return;
+      try {
+        await retireWorkspace(() => api.setMode(next), { preserveOnFailure: true });
+        // ChatView consumes this epoch rather than clearing the same successful transition twice.
+      } catch (e) {
+        // 409 real-not-configured: keep the existing run and toggle honest; the tooltip says why.
+        setError(e instanceof ApiError ? `${e.error}: ${e.message}` : String(e.message));
+      }
+      await loadInfo();
+    });
+    return modeQueue.current;
+  }, [loadInfo, retireWorkspace]);
+
+  const onReset = useCallback(() => {
+    // Clear first and bind the conversation epoch to this Reset. A prompt submitted now waits for
+    // the server Reset, and a second Reset cannot be overtaken by the first one's slow completion.
+    retireWorkspace(api.reset);
+    // The shared Start over bridge also calls ChatView.reset; both invalidations are idempotent.
+  }, [retireWorkspace]);
+
+  const beforeChat = useCallback(async () => {
+    // A second selection queued behind a successful first mode has no retireWorkspace gate yet.
+    // Settle its server operation and info refresh before choosing the prompt's reset epoch: a
+    // prompt typed in this window is invalidated by that mode instead of entering a soon-reset run.
+    await modeQueue.current.catch(() => {});
+    const epoch = agentEpoch.current;
+    const request = resetRequests.current.get(epoch);
+    if (!request) return true;
+    try {
+      await request;
+      // A later Reset/queued mode change owns the conversation now; this prompt must not overtake it.
+      return agentEpoch.current === epoch;
+    } catch { return false; }
+  }, []);
+  const onConsoleViewChange = useCallback((next, extra) => {
+    if (kitDestination.current !== next) pendingKitScroll.current = true;
+    kitDestination.current = next;
+    setKitExtra(extra);
+  }, []);
+  React.useLayoutEffect(() => {
+    // Extra state is committed with the destination. Start at its heading after a deep Console
+    // scroll; the mounted agent, conversation and run are not reset or reconstructed.
+    if (!pendingKitScroll.current) return;
+    pendingKitScroll.current = false;
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }, [kitExtra]);
+  const selectTab = useCallback((next) => {
+    setTab(next);
+    if (next !== 'console') setKitExtra(null);
+  }, []);
 
   const realHint = useMemo(() => (
     info?.help || 'Real mode needs the owner\u2019s PingOne settings in this lab\u2019s .env (see the Learn tab).'
@@ -118,41 +211,20 @@ export default function App() {
 
   return (
     <div className={`app${present ? ' presenter' : ''}`} data-testid="app-root">
-      <header className="shell-bar" data-testid="shell-bar">
-        <div className="shell-bar__brand">
-          <span className="shell-bar__name">Verify Transactions Lab</span>
-          {!present && (
-            <span className="chip" data-tone="info" title="The integration pattern this lab teaches">
-              two API calls · poll or callback
-            </span>
-          )}
-        </div>
-        <TopMenu
-          mode={{ value: mode, onChange: switchMode, realAvailable, realHint, realHintAlways: true }}
-          vertical={verticals.length ? { value: vertical || verticals[0], onChange: setVertical, options: verticals } : undefined}
-          theme={{ value: theme, onChange: setTheme }}
-          fontSize={{ value: fontSize, onChange: setFontSize }}
-          present={{ active: present, onToggle: () => setPresent((p) => !p), label: 'Present (P)' }}
-          talkTrack={{ active: talkOpen, onToggle: () => setTalkOpen((t) => !t) }}
-          shelfUrl={shelfUrl || undefined}
-          version={version ? `v${version}` : undefined}
-          onReset={onReset}
-        >
-          {/* The lab's nav rides the TopMenu children slot: one row from 900px, the phone menu sheet below 600px. */}
-          <nav className="shell-nav shell-bar__nav" aria-label="Lab sections" data-testid="shell-nav">
-            {TABS.map((t) => (
-              <a
-                key={t.id}
-                href={`#${t.id}`}
-                aria-current={tab === t.id ? 'page' : undefined}
-                onClick={(e) => { e.preventDefault(); setTab(t.id); }}
-              >
-                {t.label}
-              </a>
-            ))}
-          </nav>
-        </TopMenu>
-      </header>
+      <ShellBar
+        brand={{ logo: { src: 'branding/ping-identity.svg', alt: 'Ping Identity', width: 138, height: 24 }, name: 'Verify Transactions Lab', href: '#console' }}
+        nav={{ items: TABS, current: tab, onSelect: selectTab }}
+        mode={{ value: mode, onChange: switchMode, realAvailable, realHint, realHintAlways: true }}
+        vertical={verticals.length ? { value: vertical || verticals[0], onChange: setVertical, options: verticals } : undefined}
+        theme={{ value: theme, onChange: setTheme }}
+        fontSize={{ value: fontSize, onChange: setFontSize }}
+        present={{ active: present, onToggle: () => setPresent((p) => !p), label: 'Present (P)' }}
+        talkTrack={{ active: talkOpen, onToggle: () => setTalkOpen((t) => !t) }}
+        shelfUrl={shelfUrl || undefined}
+        version={version ? `v${version}` : undefined}
+        onReset={onReset}
+        extra={tab === 'console' ? kitExtra : null}
+      />
 
       {/* The shared modal reads `mode` and `lines` (mode-modal/README.md). null while /api/info is in flight,
           so a lab started in Real never opens on MOCK. Own storageKey: every lab behind the proxy shares one origin. */}
@@ -165,39 +237,22 @@ export default function App() {
         }}
       />
 
-      <main className="page" id="tabpanel">
-        {!present && (
-          <>
-            <h1>Identity verification without the integration tax</h1>
-            <p className="lede">
-              A workflow that already owns its process adds PingOne identity verification with two API
-              operations — create a Verify transaction, then retrieve it. The optional completion
-              callback is a knock on the door, not the result: the GET is always the source of truth.
-            </p>
-          </>
-        )}
-
-        <div className="tabs" role="tablist" aria-label="Lab views">
-          {TABS.map((t) => (
-            <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>
-              {t.label}
-            </button>
-          ))}
-        </div>
-
+      <div id="tabpanel">
         {present && talk.length > 0 && (
           <aside className="presenter-say" data-testid="presenter-say" aria-label="Presenter notes">
             {talk.map((t) => <p key={t.id}><strong>{t.title}.</strong> {t.say}</p>)}
           </aside>
         )}
 
-        {tab === 'chat' && <ChatView mode={mode} vertical={vertical || 'airlines'} present={present} />}
-        {tab === 'run' && <RunIt mode={mode} vertical={vertical || 'airlines'} present={present} />}
-        {tab === 'diagram' && <DiagramView vertical={vertical || 'airlines'} present={present} />}
-        {tab === 'webverify' && <WebVerifyView mode={mode} />}
-        {tab === 'learn' && <LearnView info={info} />}
-      </main>
-
+        {tab === 'run' && <main className="page"><RunIt mode={mode} vertical={vertical || 'airlines'} present={present} /></main>}
+        {tab === 'diagram' && <main className="page"><DiagramView vertical={vertical || 'airlines'} present={present} /></main>}
+        {tab === 'webverify' && <main className="page"><WebVerifyView mode={mode} /></main>}
+        {tab === 'learn' && <main className="page"><LearnView info={info} /></main>}
+      {error && info && <div className="page"><div className="notice" data-tone="error" role="alert"><p className="errorPane">{error}</p></div></div>}
+      </div>
+      {/* Above every workflow route: this React owner never unmounts. Workflow-only pages hide it accessibly. */}
+      <div ref={agentHost} style={{ display: 'contents' }} data-testid="persistent-agent-host" />
+      <ChatView mode={mode} previousMode={committedMode.current} agentEpoch={agentEpoch.current} vertical={vertical || 'airlines'} resetRef={agentReset} beforeChat={beforeChat} externalHeader onViewChange={onConsoleViewChange} active={tab === 'console'} onHost={placeAgent} />
       <TalkTrackDialog isOpen={talkOpen} onClose={() => setTalkOpen(false)} talk={talk} />
     </div>
   );

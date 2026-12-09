@@ -1,17 +1,6 @@
 /* Lab-local layout on top of the shared tokens (rule 30: colours only via var(--*) defined in
-   standalone-ui.css / tokens.css / th-bridge.css). */
-.shell-bar { display: flex; align-items: center; gap: 0.5rem 1rem; flex-wrap: nowrap; padding: 0.6rem 1.25rem; background: var(--box-dark, var(--surface)); color: var(--on-box); position: relative; }
-.shell-bar::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent-gradient); pointer-events: none; }
-.shell-bar__brand { display: inline-flex; align-items: baseline; gap: 10px; min-width: 0; flex: 0 1 auto; overflow: hidden; }
-.shell-bar__name { font-weight: 700; font-size: var(--fs-lg); color: var(--on-box); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* The tools keep their content size; the brand (above) is what shrinks, with an ellipsis. */
-.shell-bar > .top-menu { flex: 0 0 auto; margin-left: auto; min-width: 0; padding-left: 0; }
-.shell-bar .top-menu__row { flex: 1 1 auto; flex-wrap: nowrap; min-width: 0; }
-/* The Mode seg keeps one row at every width: two stacked buttons blow the 64px bar. */
-.shell-bar .top-menu__row .seg { flex-wrap: nowrap; }
-
-/* The tagline chip lives in the brand at wide sizes only; it stacks below 1200px. */
-@media (max-width: 1199px) { .shell-bar__brand .chip { display: none; } }
+   standalone-ui.css / tokens.css / th-bridge.css). The standard ShellBar owns all shell geometry. */
+/* The shared ShellBar owns all brand, navigation, controls and overflow geometry. */
 
 /* Presenter mode (the cimd pattern): a modest scale bump and the presenter strip. */
 .app.presenter { font-size: 18px; }
@@ -20,44 +9,7 @@
 .presenter-say p { margin: 4px 0; line-height: 1.5; }
 .presenter-say strong { font-weight: 700; }
 
-/* The shell nav rides the TopMenu children slot (the shared sheet hides it under 600px; the phone
-   menu sheet shows it). One row via nowrap; tools collapse at breakpoints (hitl-mfa skeleton). */
-.shell-bar .shell-nav { order: -1; display: flex; flex: 0 0 auto; align-items: center; gap: 4px; overflow: hidden; }
-.shell-bar .shell-nav > * { flex: 0 0 auto; }
-.shell-bar .shell-nav a {
-  color: var(--on-box); text-decoration: none; font-weight: var(--w-semi, 600); white-space: nowrap;
-  padding: 5px 12px; border-radius: var(--r-md); border: 1px solid transparent; display: inline-flex; align-items: center; font-size: var(--fs-sm);
-}
-.shell-bar .shell-nav a:hover { background: color-mix(in srgb, var(--on-box) 10%, transparent); }
-.shell-bar .shell-nav a[aria-current="page"] {
-  background: color-mix(in srgb, var(--on-box) 16%, transparent);
-  box-shadow: inset 0 -3px 0 var(--on-box-line, var(--accent));
-  font-weight: var(--w-bold, 700);
-}
-@container shell (min-width: 900px) and (max-width: 1399px) {
-  .shell-bar > .top-menu > .top-menu__row > :not(.shell-bar__nav):not(.shell__menu):not(.seg) { display: none; }
-  .shell-bar > .top-menu > .top-menu__row > .shell__menu { display: inline-flex; }
-  .shell-bar .shell-nav a { padding-inline: 8px; }
-  .shell-bar, .shell-bar .top-menu__row { gap: 6px; }
-}
-/* 1400-1599: nav whole, seg + menu always; low-value tools (talk track, version) go to the sheet. */
-@container shell (min-width: 1400px) and (max-width: 1599px) {
-  .shell-bar > .top-menu > .top-menu__row > [data-testid="talk-track-toggle"],
-  .shell-bar > .top-menu > .top-menu__row > [data-testid="version"] { display: none; }
-  .shell-bar > .top-menu > .top-menu__row > .shell__menu { display: inline-flex; }
-}
-@container shell (min-width: 600px) and (max-width: 899px) {
-  .shell-bar > .top-menu > .top-menu__row > .shell-bar__nav { display: none; }
-  .shell-bar > .top-menu > .top-menu__row > :not(.shell__menu):not(.seg):not(.shell-bar__nav) { display: none; }
-  .shell-bar > .top-menu > .top-menu__row > .shell__menu { display: inline-flex; }
-}
-/* Below 600px the shared sheet hides .shell-bar__nav and .hide-sm; keep the row to seg + menu
-   (every other control hides, nav included — the phone sheet carries it). */
-@container shell (max-width: 599px) {
-  .shell-bar > .top-menu > .top-menu__row > :not(.shell__menu):not(.seg) { display: none; }
-}
-.shell-bar .sheet > .shell-nav { display: grid; gap: 12px; }
-.shell-bar .sheet .shell-nav a { color: var(--text); }
+/* Shell navigation is supplied through ShellBar's nav catalogue prop, including its phone sheet. */
 
 .page { max-width: 1200px; margin: 0 auto; padding: 16px 20px 48px; }
 .page h1 { font-size: var(--fs-xl); margin: 8px 0 4px; }
@@ -79,8 +31,8 @@
 .hop-panes { display: grid; gap: 10px; min-width: 0; }
 
 /* Work frame (AgentRunLayout): two columns, fold to one under 900px. */
-.work { display: grid; grid-template-columns: minmax(340px, 5fr) minmax(320px, 4fr); gap: 16px; align-items: start; }
-@media (max-width: 900px) { .work { grid-template-columns: 1fr; } }
+.work[data-flow="classic"] { display: grid; grid-template-columns: minmax(340px, 5fr) minmax(320px, 4fr); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .work[data-flow="classic"] { grid-template-columns: 1fr; } }
 
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 12px 0 16px; flex-wrap: wrap; }
 .tabs button {

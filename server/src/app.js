@@ -24,7 +24,7 @@ import { readIntent, runChatCase } from './chatCases.js';
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist');
 
-export function createApp(env = process.env) {
+export function createApp(env = process.env, { fetchImpl = globalThis.fetch } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(express.json({ limit: '64kb' }));
@@ -55,26 +55,47 @@ export function createApp(env = process.env) {
       if (events.length > 2000) events.splice(0, events.length - 2000); // bounded memory, rule 27 feed
       return e;
     };
+    // The same workspace may be visited in several browser tabs. A captured epoch lets one Reset
+    // retire this request's work without letting an older request disable that later Reset.
+    if (!ws.has('epoch')) ws.set('epoch', 0);
+    const epoch = ws.get('epoch', () => 0);
+    const current = () => ws.get('epoch', () => 0) === epoch;
     if (!ws.has('lab')) {
       const clock = { offsetMs: 0 };
       clock.now = () => clock.offsetMs + Date.now();
       clock.advance = (ms) => { clock.offsetMs += Number(ms) || 0; return clock.offsetMs + Date.now(); };
       clock.reset = () => { clock.offsetMs = 0; };
-      const simulator = createSimulator({ clock, onEvent: (e) => pushEvent({ at: new Date(clock.now()).toISOString(), ...e }) });
-      const realTransport = createRealTransport(env);
+      const simulator = createSimulator({ clock, onEvent: (e) => {
+        if (current()) pushEvent({ at: new Date(clock.now()).toISOString(), ...e });
+      } });
+      const realTransport = createRealTransport(env, fetchImpl);
       const verifyClient = createVerifyClient({ mode, simulator, real: realTransport });
       const callbackUrl = `http://127.0.0.1:${env.PORT || 7849}/api/workflow/callback`;
       const engine = createWorkflowEngine({
         verifyClient, clock, envId: env.VTL_REAL_ENV_ID || 'env-lab', callbackUrl,
-        onEvent: (e) => pushEvent(e),
+        onEvent: (e) => { if (current()) pushEvent(e); },
         real: () => mode() === 'real',
       });
-      ws.set('lab', { clock, simulator, engine, verifyClient });
+      ws.set('lab', { clock, simulator, engine, verifyClient, realConfig: { userId: env.VTL_REAL_USER_ID, policyId: env.VTL_REAL_POLICY_ID } });
     }
-    return { wsName, mode, envId: env.VTL_REAL_ENV_ID || 'env-lab', ...ws.get('lab') };
+    return { wsName, mode, current, epoch, envId: env.VTL_REAL_ENV_ID || 'env-lab', ...ws.get('lab') };
   }
 
   const api = express.Router();
+
+  function resetWorkspace(ws, wsName) {
+    // Invalidate awaits before clearing their objects. Accepted upstream work cannot be recalled,
+    // but its late answer cannot restore a transaction owned by the old mode or generation.
+    if (ws.has('epoch')) ws.set('epoch', ws.get('epoch', () => 0) + 1);
+    if (ws.has('lab')) {
+      const lab = ws.get('lab');
+      lab.simulator.reset();
+      lab.engine.reset();
+      lab.clock.reset();
+    }
+    ws.reset();
+    for (const [ref, name] of [...refWorkspaces]) if (name === wsName) refWorkspaces.delete(ref);
+  }
 
   // ---- Mode (rules 19 / 2 / 26) ----
   api.get('/info', (_req, res) => {
@@ -100,7 +121,12 @@ export function createApp(env = process.env) {
     if (source === 'real' && !realAvailable()) {
       return res.status(409).json({ error: 'real-not-configured', message: 'Real mode is not configured. Add the VTL_REAL_* settings to this lab\u2019s .env (see /api/info help).', missing: realMissing(env) });
     }
-    currentMode = source; // the toggle switches at runtime; no restart (rule 19)
+    // A run must never execute create under one transport and retrieve under another. A genuine
+    // mode change retires every workspace's demo transactions; selecting the active mode is a no-op.
+    if (source !== currentMode) {
+      currentMode = source; // the toggle switches at runtime; no restart (rule 19)
+      for (const [wsName, ws] of stores.workspaces) resetWorkspace(workspaceState(stores, wsName), wsName);
+    }
     return res.json({ source: currentMode, switched: true });
   });
 
@@ -141,8 +167,8 @@ export function createApp(env = process.env) {
     const lab = labFor(req);
     const result = await lab.engine.retrieveTransaction(req.params.id, { via: 'poll' });
     const run = lab.engine.getRun(req.params.id);
-    if (result.status !== 200 && result.status !== 409) return res.status(result.status).json(result.body);
-    res.json({ run, transaction: result.status === 200 ? result.body : null, traceparent: result.traceparent || null });
+    if (result.status !== 200) return res.status(result.status).json(result.body);
+    res.json({ run, transaction: result.body, traceparent: result.traceparent || null });
   });
 
   // The completion callback receiver. PingOne makes a GET with the correlation header; it is a
@@ -281,15 +307,20 @@ export function createApp(env = process.env) {
   // reply derived from what actually happened. The visitor's words choose the scenario; the reply
   // comes only from the run. Text the lab cannot act on gets a question and sends nothing.
   api.post('/chat', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
     const lab = labFor(req);
     const said = String(req.body?.text || '').trim();
     if (!said) return res.status(400).json({ error: 'bad-request', message: 'Type a request first.' });
     const read = readIntent(said);
+    // A continuation names its own workspace-limited run; never guess another conversation's run.
+    if (read.case === 'again') read.runId = isValidId(req.body?.runId) ? req.body.runId : null;
+    // Chat runs need the same workspace-blind receiver correlation as Run-it runs.
+    read.onStart = (run) => { if (lab.current()) refWorkspaces.set(run.verificationRef, lab.wsName); };
     if (read.question) return res.json({ question: read.question });
     try {
       const result = await runChatCase(lab, read, req);
-      res.set('Cache-Control', 'no-store');
-      res.json(result);
+      if (!lab.current() || result.body?.error === 'run-reset') return res.status(409).json({ error: 'run-reset', message: 'Reset retired this request. No state was changed; start a new verification.' });
+      return res.json(result);
     } catch (e) {
       res.status(502).json({ error: 'run-failed', message: String(e.message || e).slice(0, 300) });
     }
@@ -329,15 +360,7 @@ export function createApp(env = process.env) {
   api.post('/reset', (req, res) => {
     const { wsName } = labFor(req);
     const ws = workspaceState(stores, wsName);
-    if (ws.has('lab')) {
-      const lab = ws.get('lab');
-      lab.simulator.reset();
-      lab.engine.reset();
-      lab.clock.reset();
-    }
-    ws.reset();
-    // Drop this workspace's registered correlation refs (a stale ref must 404 after a reset).
-    for (const [ref, name] of [...refWorkspaces]) if (name === wsName) refWorkspaces.delete(ref);
+    resetWorkspace(ws, wsName);
     res.json({ reset: true, workspace: wsName });
   });
 

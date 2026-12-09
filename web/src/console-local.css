@@ -1,0 +1,52 @@
+/* Only route ownership, the empty workspace and continuation panel are lab-specific.
+   The Console agent dock remains unrestricted. */
+.vtl-agent-route--workflow {
+  display: none;
+}
+.vtl-details-page {
+  padding-top: var(--s-1);
+}
+/* AgentRunLayout is flex, including when its agent is floated out of the flow.
+   Do not inherit the retired Chat grid: the empty agent grid track left a page-high gap. */
+.vtl-details-page .work {
+  display: flex;
+}
+.console-view.work { display: block; } /* lab .work's retired Chat grid must not divide Console Chat */
+/* The empty workspace keeps the shared diagram, prompts and composer. Evidence panels open with the run. */
+.vtl-agent-route--starter .console-grid {
+  grid-template-columns: 260px 12px minmax(0, 1fr);
+  grid-template-rows: 340px;
+  height: 340px;
+  overflow: hidden;
+}
+.vtl-agent-route--starter .console-chat-splitter { display: none; }
+.vtl-agent-route--starter .console-grid > .console-chat {
+  grid-column: 3;
+  grid-row: 1;
+}
+.vtl-agent-route--starter .console-grid > .console-trace,
+.vtl-agent-route--starter .console-grid > .console-tokens,
+.vtl-agent-route--starter .console-evidence-splitter {
+  display: none;
+}
+@media (max-width: 1100px) {
+  .vtl-agent-route--starter .console-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 440px auto;
+    height: auto;
+  }
+  .vtl-agent-route--starter .console-grid > .console-chat {
+    grid-column: 1;
+    grid-row: 1;
+    height: 440px;
+    border-left: 0;
+    border-bottom: 1px solid var(--console-border);
+  }
+  .vtl-agent-route--starter .console-prompts { grid-column: 1; grid-row: 2; }
+}
+.verify-continuation {
+  overflow-wrap: anywhere;
+}
+.console-diagram__canvas {
+  min-width: 0;
+}

@@ -65,6 +65,29 @@ test('POST /api/mode source real WITH full config accepts', async () => {
   assert.equal(info.body.realAvailable, true);
 });
 
+test('an actual mode change retires existing transactions before an old Run-it poll', async () => {
+  const app = createApp({});
+  const started = await request(app).post('/api/workflow/requests').set(writeHeaders()).send({ userId: 'user-mock-before-mode', pollMode: 'poll' });
+  const runId = started.body.run.id;
+  assert.equal((await request(app).post(`/api/workflow/requests/${runId}/create-verification`).set(writeHeaders()).send({})).status, 201);
+  assert.equal((await request(app).post('/api/mode').set(writeHeaders()).send({ source: 'real' })).status, 409);
+  assert.equal((await request(app).post(`/api/workflow/requests/${runId}/poll`).set(writeHeaders()).send({})).status, 200, 'a refused mode change preserves the old run');
+  assert.equal((await request(app).post('/api/mode').set(writeHeaders()).send({ source: 'mock' })).status, 200, 'selecting the active mode is intentionally a no-op');
+  const other = await request(app).post('/api/workflow/requests').set({ ...writeHeaders(), 'x-workspace': 'other-visitor' }).send({ userId: 'other-user' });
+  assert.equal((await request(app).post('/api/mode').set({ ...writeHeaders(), 'x-workspace': 'presenter' }).send({ source: 'real' })).status, 409);
+  assert.equal((await request(app).get(`/api/workflow/requests/${other.body.run.id}`).set({ 'x-workspace': 'other-visitor' })).status, 200);
+  const env = {
+    VTL_REAL_REGION: 'na', VTL_REAL_ENV_ID: 'env-mode', VTL_REAL_WORKER_CLIENT_ID: 'worker-mode',
+    VTL_REAL_WORKER_CLIENT_SECRET: 'secret-mode', VTL_REAL_USER_ID: 'user-mode', VTL_REAL_POLICY_ID: 'policy-mode', MODE: 'mock',
+  };
+  const configured = createApp(env, { fetchImpl: async () => { throw new Error('an old run must not reach the new transport'); } });
+  const mockRun = await request(configured).post('/api/workflow/requests').set(writeHeaders()).send({ userId: 'mock-user' });
+  assert.equal((await request(configured).post(`/api/workflow/requests/${mockRun.body.run.id}/create-verification`).set(writeHeaders()).send({})).status, 201);
+  assert.equal((await request(configured).post('/api/mode').set(writeHeaders()).send({ source: 'real' })).status, 200);
+  assert.deepEqual((await request(configured).get('/api/workflow/requests').set('x-workspace', 'default')).body.runs, []);
+  assert.deepEqual((await request(configured).get('/api/webverify/transactions').set('x-workspace', 'default')).body.transactions, []);
+});
+
 test('workflow happy path over HTTP: start, create, complete, poll -> APPROVED', async () => {
   const app = createApp({});
   const start = await request(app).post('/api/workflow/requests').set(writeHeaders())
@@ -139,6 +162,19 @@ test('callback correlates across workspaces: run in ws "presenter", callback sen
   assert.equal(after.state, 'APPROVED');
 });
 
+test('a chat callback run registers its reference for a workspace-blind HTTP callback', async () => {
+  const app = createApp({});
+  const headers = { ...writeHeaders(), 'x-workspace': 'chat-presenter' };
+  const chat = await request(app).post('/api/chat').set(headers).send({ text: 'run the callback flow for Jordan Avery' });
+  assert.equal(chat.status, 200);
+  const tx = (await request(app).get('/api/webverify/transactions').set('x-workspace', 'chat-presenter')).body.transactions[0];
+  assert.ok(tx.callbackRef, 'the simulator completed and emitted the callback signal');
+  const callback = await request(app).get('/api/workflow/callback').set('x-verification-ref', tx.callbackRef);
+  assert.equal(callback.status, 200);
+  const runs = await request(app).get('/api/workflow/requests').set('x-workspace', 'chat-presenter');
+  assert.equal(runs.body.runs.find((run) => run.id === chat.body.runId)?.state, 'APPROVED');
+});
+
 test('a reset drops the workspace\u2019s registered refs: a stale callback is 404 afterwards', async () => {
   const app = createApp({});
   const start = await request(app).post('/api/workflow/requests').set(writeHeaders())
@@ -149,6 +185,118 @@ test('a reset drops the workspace\u2019s registered refs: a stale callback is 40
   assert.equal(cb.status, 404);
   assert.equal(cb.body.error, 'uncorrelated_callback');
 });
+
+test('Reset during a stubbed Real chat cannot restore its run, events or callback reference', async (t) => {
+  let finishCreate;
+  let reachedCreate;
+  const createReached = new Promise((resolve) => { reachedCreate = resolve; });
+  let correlationRef;
+  const fetchStub = async (url, init) => {
+    const text = String(url);
+    assert.ok(text === 'https://auth.unit.invalid/env-reset/as/token' || text === 'https://api.pingone.com/v1/environments/env-reset/users/user-reset-chat/verifyTransactions', `unexpected stub URL: ${text}`);
+    if (text.endsWith('/as/token')) return { ok: true, status: 200, json: async () => ({ access_token: 'redacted-reset-token' }) };
+    assert.match(text, /verifyTransactions$/);
+    correlationRef = JSON.parse(init.body).callback.headers['x-verification-ref'];
+    return new Promise((resolve) => {
+      finishCreate = () => resolve({ status: 201, text: async () => JSON.stringify({ id: 'tx-reset-chat', transactionStatus: { status: 'REQUESTED' } }) });
+      reachedCreate();
+    });
+  };
+  const app = createApp({
+    VTL_REAL_AUTH_HOST: 'auth.unit.invalid', VTL_REAL_REGION: 'na', VTL_REAL_ENV_ID: 'env-reset',
+    VTL_REAL_WORKER_CLIENT_ID: 'worker-reset', VTL_REAL_WORKER_CLIENT_SECRET: 'secret-reset',
+    VTL_REAL_USER_ID: 'user-reset-chat', VTL_REAL_POLICY_ID: 'policy-reset',
+  }, { fetchImpl: fetchStub });
+  const headers = { ...writeHeaders(), 'x-workspace': 'reset-in-flight' };
+  // Install the stub before the first request creates this workspace's captured transport.
+  // The configurable auth host is reserved; the region-derived API hostname is only a stub key.
+  await request(app).post('/api/mode').set(headers).send({ source: 'mock' });
+  await request(app).post('/api/mode').set(headers).send({ source: 'real' });
+  const retired = new Promise((resolve, reject) => {
+    request(app).post('/api/chat').set(headers).send({ text: 'Run the callback flow for Jordan Avery' }).end((error, response) => {
+      if (error) reject(error); else resolve(response);
+    });
+  });
+  t.after(() => { finishCreate?.(); });
+  try {
+    await createReached;
+    assert.equal(typeof finishCreate, 'function');
+    assert.equal((await request(app).post('/api/reset').set(headers).send({})).status, 200);
+    finishCreate();
+    const response = await retired;
+    assert.equal(response.status, 409, JSON.stringify(response.body));
+    assert.deepEqual(response.body, { error: 'run-reset', message: 'Reset retired this request. No state was changed; start a new verification.' });
+  } finally {
+    finishCreate?.();
+    await retired.catch(() => {});
+  }
+  assert.equal((await request(app).get('/api/workflow/requests').set(headers)).body.runs.length, 0);
+  assert.equal((await request(app).get('/api/runs/events').set(headers)).body.events.length, 0);
+  assert.equal((await request(app).get('/api/webverify/transactions').set(headers)).body.transactions.length, 0);
+  const callback = await request(app).get('/api/workflow/callback').set('x-verification-ref', correlationRef);
+  assert.equal(callback.status, 404);
+  assert.equal(callback.body.error, 'uncorrelated_callback');
+});
+
+for (const operation of ['create', 'poll', 'callback']) {
+  test(`Reset during a ${operation} HTTP operation returns 409 run-reset, never success`, { timeout: 5000 }, async (t) => {
+    let finishCreate;
+    let finishGet;
+    let reachCreate;
+    let reachGet;
+    const creating = new Promise((resolve) => { reachCreate = resolve; });
+    const getting = new Promise((resolve) => { reachGet = resolve; });
+    t.after(() => { finishCreate?.(); finishGet?.(); });
+    const app = createApp({
+      MODE: 'real', VTL_REAL_REGION: 'na', VTL_REAL_AUTH_HOST: 'auth.unit.invalid', VTL_REAL_ENV_ID: 'env-http-reset',
+      VTL_REAL_WORKER_CLIENT_ID: 'worker-http-reset', VTL_REAL_WORKER_CLIENT_SECRET: 'secret-http-reset',
+      VTL_REAL_USER_ID: 'user-http-reset', VTL_REAL_POLICY_ID: 'policy-http-reset',
+    }, { fetchImpl: async (url) => {
+      const text = String(url);
+      if (text.endsWith('/as/token')) return { ok: true, status: 200, json: async () => ({ access_token: 'redacted-http-reset-token' }) };
+      if (text.endsWith('/verifyTransactions')) return new Promise((resolve) => {
+        reachCreate();
+        finishCreate = () => resolve({ ok: true, status: 201, text: async () => JSON.stringify({ id: 'tx-http-reset', transactionStatus: { status: 'REQUESTED' } }) });
+      });
+      return new Promise((resolve) => {
+        reachGet();
+        finishGet = () => resolve({ ok: true, status: 200, text: async () => JSON.stringify({ id: 'tx-http-reset', transactionStatus: { status: 'SUCCESS' } }) });
+      });
+    } });
+    const headers = { ...writeHeaders(), 'x-workspace': `reset-${operation}` };
+    const started = await request(app).post('/api/workflow/requests').set(headers)
+      .send({ userId: 'user-http-reset', pollMode: operation === 'callback' ? 'callback' : 'poll' });
+    const runId = started.body.run.id;
+    if (operation === 'create') {
+      const pending = request(app).post(`/api/workflow/requests/${runId}/create-verification`).set(headers).send({}).then((response) => response);
+      await creating;
+      assert.equal(typeof finishCreate, 'function');
+      assert.equal((await request(app).post('/api/reset').set(headers).send({})).status, 200);
+      finishCreate();
+      const retired = await pending;
+      assert.equal(retired.status, 409);
+      assert.equal(retired.body.error, 'run-reset');
+      return;
+    }
+    const created = request(app).post(`/api/workflow/requests/${runId}/create-verification`).set(headers).send({}).then((response) => response);
+    await creating;
+    assert.equal(typeof finishCreate, 'function');
+    finishCreate();
+    assert.equal((await created).status, 201);
+    const endpoint = operation === 'poll' ? `/api/workflow/requests/${runId}/poll` : '/api/workflow/callback';
+    let pending = request(app).post(endpoint).set(headers).send({});
+    if (operation === 'callback') pending = request(app).get(endpoint).set('x-verification-ref', started.body.run.verificationRef);
+    pending = pending.then((response) => response);
+    await getting;
+    assert.equal(typeof finishGet, 'function');
+    assert.equal((await request(app).post('/api/reset').set(headers).send({})).status, 200);
+    finishGet();
+    const retired = await pending;
+    assert.equal(retired.status, 409);
+    assert.equal(retired.body.error, 'run-reset');
+    assert.deepEqual((await request(app).get('/api/runs/events').set(headers)).body.events, []);
+  });
+}
 
 test('uncorrelated callback over HTTP is 404 named JSON', async () => {
   const app = createApp({});

@@ -21,6 +21,12 @@ test('the five actionable readings', () => {
   }
 });
 
+test('poll again retrieves rather than reading a person or starting a case', () => {
+  assert.deepEqual(readIntent('poll again').case, 'again');
+  assert.equal(readIntent('check the transaction status').case, 'again');
+  assert.equal(readIntent('poll again').person, undefined);
+});
+
 test('text with nothing to act on gets a question and sends nothing', () => {
   for (const text of ['hello', 'tell me a joke', 'what is the weather', '']) {
     const r = readIntent(text);

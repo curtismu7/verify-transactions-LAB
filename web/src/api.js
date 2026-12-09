@@ -54,7 +54,7 @@ export const api = {
   // Demo-only affordance: the simulator's callback transport, so the callback path can be walked
   // without a second browser. In Real, PingOne itself makes this GET against the app's URL.
   deliverCallback: (ref) => call('/api/workflow/callback', { headers: { 'x-verification-ref': ref } }),
-  chat: (text) => call('/api/chat', { method: 'POST', body: JSON.stringify({ text }) }),
+  chat: (text, runId) => call('/api/chat', { method: 'POST', body: JSON.stringify({ text, runId: runId || undefined }) }),
   chatStarter: (vertical) => call(`/api/chat/starter${vertical ? `?vertical=${encodeURIComponent(vertical)}` : ''}`),
   runRecord: () => call('/api/runs/record'),
   reset: () => call('/api/reset', { method: 'POST', body: '{}' }),

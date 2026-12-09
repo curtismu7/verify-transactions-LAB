@@ -1,7 +1,7 @@
 // The Web Verify view: the person's side. In Mock this is the lab's simulated hosted experience
 // (the scenario picker chooses what the person will do). It shows the transaction list the way
 // the create response's link would land on it.
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api.js';
 
 const TX_TONES = { REQUESTED: 'info', INITIATED: 'info', IN_PROGRESS: 'warn', SUCCESS: 'ok', FAIL: 'bad', EXPIRED: 'info' };
@@ -12,23 +12,31 @@ export default function WebVerifyView({ mode }) {
   const [scenarios, setScenarios] = useState([]);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const resetGeneration = useRef(0);
 
   const refresh = useCallback(async () => {
+    const generation = resetGeneration.current;
     try {
       const t = await api.webverifyList();
+      if (generation !== resetGeneration.current) return;
       setTxs(t.transactions);
       setError(null);
     } catch (e) {
-      setError(e instanceof ApiError ? `${e.error}: ${e.message}` : String(e.message));
+      if (generation === resetGeneration.current) setError(e instanceof ApiError ? `${e.error}: ${e.message}` : String(e.message));
     }
   }, []);
 
   useEffect(() => {
     api.scenarios().then((s) => setScenarios(s.scenarios)).catch(() => {});
     refresh();
-    window.addEventListener('vtl:reset', refresh);
+    const onReset = (event) => {
+      if (event.detail?.resetComplete) { refresh(); return; }
+      resetGeneration.current += 1;
+      setTxs([]); setBusy(false); setError(null);
+    };
+    window.addEventListener('vtl:reset', onReset);
     const iv = setInterval(refresh, 4000);
-    return () => { window.removeEventListener('vtl:reset', refresh); clearInterval(iv); };
+    return () => { window.removeEventListener('vtl:reset', onReset); clearInterval(iv); };
   }, [refresh]);
 
   async function act(fn) {

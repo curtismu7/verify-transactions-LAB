@@ -192,6 +192,85 @@ test('duplicate callback deliveries are idempotent and never regress a terminal 
   assert.equal(runAfter.pollCount, 0);
 });
 
+test('Reset during create rejects the late result and cannot write the retired run', async () => {
+  const clock = fixedClock();
+  let finishCreate;
+  const events = [];
+  const engine = createWorkflowEngine({
+    clock,
+    onEvent: (event) => events.push(event),
+    verifyClient: {
+      createTransaction: () => new Promise((resolve) => {
+        finishCreate = () => resolve({ status: 201, body: { id: 'tx-retired', transactionStatus: { status: 'REQUESTED' } } });
+      }),
+      async getTransaction() { throw new Error('not used'); },
+    },
+  });
+  const run = engine.startRun({ userId: 'user-reset-create', pollMode: 'poll' });
+  const creating = engine.createVerification(run.id);
+  engine.reset();
+  finishCreate();
+  const created = await creating;
+  assert.equal(created.status, 409);
+  assert.equal(created.body.error, 'run-reset');
+  assert.equal(engine.listRuns().length, 0);
+  assert.equal(events.filter((event) => event.kind === 'transaction-created').length, 0);
+  assert.equal(run.transactionId, null);
+  assert.equal(run.result, null);
+});
+
+test('Reset during retrieve rejects the late result and cannot complete the retired run', async () => {
+  const clock = fixedClock();
+  const events = [];
+  let finishGet;
+  const engine = createWorkflowEngine({
+    clock,
+    onEvent: (event) => events.push(event),
+    verifyClient: {
+      async createTransaction() { return { status: 201, body: { id: 'tx-reset-get', transactionStatus: { status: 'REQUESTED' } } }; },
+      getTransaction: () => new Promise((resolve) => {
+        finishGet = () => resolve({ status: 200, body: { id: 'tx-reset-get', transactionStatus: { status: 'SUCCESS' } } });
+      }),
+    },
+  });
+  const run = engine.startRun({ userId: 'user-reset-get', pollMode: 'poll' });
+  await engine.createVerification(run.id);
+  const retrieving = engine.retrieveTransaction(run.id);
+  engine.reset();
+  finishGet();
+  const retrieved = await retrieving;
+  assert.equal(retrieved.status, 409);
+  assert.equal(retrieved.body.error, 'run-reset');
+  assert.equal(engine.listRuns().length, 0);
+  assert.equal(run.pollCount, 0);
+  assert.equal(run.state, 'AWAITING_VERIFICATION');
+  assert.equal(run.result.label, 'Verify transaction created', 'the earlier create is unchanged, not completed by the retired GET');
+  assert.equal(run.lastStatus, null);
+  assert.equal(run.outcome, null);
+  assert.equal(events.filter((event) => event.kind === 'verification-succeeded').length, 0);
+  assert.equal(events.filter((event) => event.kind === 'transaction-retrieved').length, 0);
+});
+
+test('a failed callback GET is not recorded as a received callback', async () => {
+  const clock = fixedClock();
+  const events = [];
+  const engine = createWorkflowEngine({
+    clock,
+    onEvent: (event) => events.push(event),
+    verifyClient: {
+      async createTransaction() { return { status: 201, body: { id: 'tx-callback-failed', transactionStatus: { status: 'REQUESTED' } } }; },
+      async getTransaction() { return { status: 502, body: { error: 'upstream-unreachable' } }; },
+    },
+  });
+  const run = engine.startRun({ userId: 'user-failed-callback-get', pollMode: 'callback' });
+  await engine.createVerification(run.id);
+  const handled = await engine.handleCallback({ headers: { 'x-verification-ref': run.verificationRef } });
+  assert.equal(handled.status, 502);
+  assert.equal(run.callbackReceived, false);
+  assert.equal(run.callbackDeliveries, 0);
+  assert.equal(events.filter((event) => event.kind === 'callback-received').length, 0);
+});
+
 test('create without sendNotification is refused (the person must be reachable)', () => {
   const { sim } = buildLab();
   const res = sim.createTransaction({ envId: 'e', userId: 'u', body: {} });
